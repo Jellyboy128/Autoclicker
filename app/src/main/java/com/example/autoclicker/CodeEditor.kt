@@ -52,7 +52,31 @@ object Highlighter {
         if (b > a) e.setSpan(ForegroundColorSpan(col), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 
-    private fun swatch(e: Editable, a: Int, b: Int, rgb: Int, mode: Int) {
+        private fun swatch(e: Editable, a: Int, b: Int, rgb: Int, mode: Int) {
+        if (b <= a) return
+        val lum = (0.299 * Color.red(rgb) + 0.587 * Color.green(rgb) + 0.114 * Color.blue(rgb)) / 255.0
+        if (mode == 0) {
+            val fill = if (lum > 0.92) {
+                Color.rgb(
+                    (Color.red(rgb) * 0.88).toInt(),
+                    (Color.green(rgb) * 0.88).toInt(),
+                    (Color.blue(rgb) * 0.88).toInt()
+                )
+            } else {
+                rgb
+            }
+            val fg = if (lum > 0.55) Color.BLACK else Color.WHITE
+            e.setSpan(BackgroundColorSpan(fill), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            e.setSpan(ForegroundColorSpan(fg), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        } else {
+            if (lum > 0.8) {
+                e.setSpan(BackgroundColorSpan(Color.parseColor("#78909C")), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            e.setSpan(ForegroundColorSpan(rgb), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    private fun swatchOld(e: Editable, a: Int, b: Int, rgb: Int, mode: Int) {
         if (b <= a) return
         val lum = (0.299 * Color.red(rgb) + 0.587 * Color.green(rgb) + 0.114 * Color.blue(rgb)) / 255.0
         if (mode == 0) {
