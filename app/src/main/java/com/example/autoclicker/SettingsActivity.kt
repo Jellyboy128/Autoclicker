@@ -26,8 +26,8 @@ class SettingsActivity : Activity() {
     private lateinit var preview: TextView
 
     private val sample = "color(c1, \"#61D224\");\n" +
-        "color(w, \"#FFFFFF\");\n" +
-        "if (findColor(c1, e1, e2)) {\n" +
+        "color(c2, \"#308EF5\");\n" +
+        "if (findColor(c1 || c2, e1, e2)) {\n" +
         "  click(found);\n" +
         "}"
 
