@@ -392,6 +392,41 @@ class ClickService : AccessibilityService(), Env {
         return null
     }
     
+        override fun findAll(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Array<IntArray?> {
+        val targets = colors.map { Color.parseColor(it) }
+        val res = arrayOfNulls<IntArray>(targets.size)
+        val b = screenshot()
+        val l = maxOf(0, minOf(x1, x2))
+        val t = maxOf(0, minOf(y1, y2))
+        val r = minOf(b.width - 1, maxOf(x1, x2))
+        val bt = minOf(b.height - 1, maxOf(y1, y2))
+        if (r < l || bt < t) return res
+        val w = r - l + 1
+        val h = bt - t + 1
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, l, t, w, h)
+        var left = targets.size
+        for (i in px.indices) {
+            val p = px[i]
+            val pr = Color.red(p)
+            val pg = Color.green(p)
+            val pb = Color.blue(p)
+            for (ci in targets.indices) {
+                if (res[ci] != null) continue
+                val tc = targets[ci]
+                if (abs(pr - Color.red(tc)) <= tol &&
+                    abs(pg - Color.green(tc)) <= tol &&
+                    abs(pb - Color.blue(tc)) <= tol
+                ) {
+                    res[ci] = intArrayOf(l + i % w, t + i / w)
+                    left--
+                }
+            }
+            if (left == 0) break
+        }
+        return res
+        }
+    
     private fun screenshot(): Bitmap {
         val wait = shotIntervalMs - (System.currentTimeMillis() - lastShotAt)
         if (wait > 0) Thread.sleep(wait)
