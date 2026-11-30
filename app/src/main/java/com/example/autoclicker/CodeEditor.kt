@@ -9,6 +9,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
@@ -75,6 +76,11 @@ class CodeEditor(ctx: Context) {
     )
     private val specials = setOf("found", "foundx", "foundy", "foundcolor", "true", "false")
 
+    private val defRegex = Regex(
+        """color\s*\(\s*([\p{L}0-9_]+)\s*,\s*["\u201C\u201D](#[0-9a-fA-F]{6})["\u201C\u201D]""",
+        RegexOption.IGNORE_CASE
+    )
+
     init {
         val d = ctx.resources.displayMetrics.density
 
@@ -134,10 +140,36 @@ class CodeEditor(ctx: Context) {
         if (b > a) e.setSpan(ForegroundColorSpan(col), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 
+    // заливка фоном цветом из кода, буквы сверху чёрные или белые по яркости
+    private fun swatch(e: Editable, a: Int, b: Int, rgb: Int) {
+        if (b <= a) return
+        val lum = (0.299 * Color.red(rgb) + 0.587 * Color.green(rgb) + 0.114 * Color.blue(rgb)) / 255.0
+        val fg = if (lum > 0.55) Color.BLACK else Color.WHITE
+        e.setSpan(BackgroundColorSpan(rgb), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        e.setSpan(ForegroundColorSpan(fg), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
+    private fun parseHex(str: String): Int? {
+        if (str.length != 7 || str[0] != '#') return null
+        return try {
+            Color.parseColor(str)
+        } catch (ex: IllegalArgumentException) {
+            null
+        }
+    }
+
     private fun highlight(e: Editable) {
         for (sp in e.getSpans(0, e.length, ForegroundColorSpan::class.java)) e.removeSpan(sp)
+        for (sp in e.getSpans(0, e.length, BackgroundColorSpan::class.java)) e.removeSpan(sp)
         for (sp in e.getSpans(0, e.length, StyleSpan::class.java)) e.removeSpan(sp)
         val s = e.toString()
+
+        val defs = HashMap<String, Int>()
+        for (m in defRegex.findAll(s)) {
+            val rgb = parseHex(m.groupValues[2])
+            if (rgb != null) defs[m.groupValues[1].lowercase()] = rgb
+        }
+
         var i = 0
         while (i < s.length) {
             val c = s[i]
@@ -149,8 +181,10 @@ class CodeEditor(ctx: Context) {
             } else if (c == '"' || c == '\u201C' || c == '\u201D') {
                 var j = i + 1
                 while (j < s.length && s[j] != '"' && s[j] != '\u201C' && s[j] != '\u201D' && s[j] != '\n') j++
-                val end = if (j < s.length && s[j] != '\n') j + 1 else j
-                color(e, i, end, cString)
+                val closed = j < s.length && s[j] != '\n'
+                val end = if (closed) j + 1 else j
+                val rgb = if (closed) parseHex(s.substring(i + 1, j)) else null
+                if (rgb != null) swatch(e, i, end, rgb) else color(e, i, end, cString)
                 i = end
             } else if (c.isDigit()) {
                 var j = i
@@ -161,6 +195,7 @@ class CodeEditor(ctx: Context) {
                 var j = i
                 while (j < s.length && (s[j].isLetterOrDigit() || s[j] == '_')) j++
                 val w = s.substring(i, j).lowercase()
+                val named = defs[w]
                 if (w in keywords) {
                     color(e, i, j, cKeyword)
                     e.setSpan(StyleSpan(Typeface.BOLD), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -168,6 +203,8 @@ class CodeEditor(ctx: Context) {
                     color(e, i, j, cCommand)
                 } else if (w in specials) {
                     color(e, i, j, cSpecial)
+                } else if (named != null) {
+                    swatch(e, i, j, named)
                 }
                 i = j
             } else {
