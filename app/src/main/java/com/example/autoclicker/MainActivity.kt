@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -27,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var nameEdit: EditText
     private lateinit var scriptEdit: EditText
     private lateinit var logView: TextView
+    private lateinit var editor: CodeEditor
     private var names: List<String> = emptyList()
 
     private val sample = """// Пример: листаем экран вверх и вниз
@@ -78,12 +80,19 @@ repeat(forever) {
         root.setPadding(dp(16), dp(56), dp(16), dp(24))
         scroll.addView(root)
 
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
         val title = TextView(this)
         title.text = "Autoclicker"
         title.textSize = 22f
         title.setTextColor(dark)
-        root.addView(title)
-        root.addView(btn("? Справка и команды") { Help.show(this) })
+        header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val gear = btn("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) }
+        gear.minWidth = 0
+        gear.minimumWidth = 0
+        header.addView(gear)
+        root.addView(header)
 
         val loopSwitch = Switch(this)
         loopSwitch.text = "Зациклить весь скрипт"
@@ -115,7 +124,7 @@ repeat(forever) {
         root.addView(nameEdit)
 
         root.addView(label("Скрипт"))
-        val editor = CodeEditor(this)
+        editor = CodeEditor(this)
         scriptEdit = editor.edit
         scriptEdit.setText(sample)
         root.addView(editor.view)
@@ -167,6 +176,7 @@ repeat(forever) {
     override fun onResume() {
         super.onResume()
         showLog()
+        editor.rehighlight()
     }
 
     private fun showLog() {
