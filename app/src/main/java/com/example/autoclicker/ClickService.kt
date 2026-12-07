@@ -41,12 +41,14 @@ class ClickService : AccessibilityService(), Env {
     private var panel: View? = null
     private var toggleBtn: IconButton? = null
     private var picker: View? = null
-    private val picked = ArrayList<String>()
     private var worker: Thread? = null
     private var lastShotAt = 0L
 
     @Volatile
     private var running = false
+
+    @Volatile
+    private var pickerStarting = false
 
     @Volatile
     private var shotIntervalMs = 350L
@@ -208,7 +210,7 @@ class ClickService : AccessibilityService(), Env {
         panel = null
     }
 
-    // ---- пипетка ----
+    // ---- пипетка: заморозка экрана, лупа, точки и области ----
 
     private fun makeButton(label: String, onClick: () -> Unit): Button {
         val b = Button(this)
@@ -226,15 +228,49 @@ class ClickService : AccessibilityService(), Env {
     }
 
     fun startPicker() {
-        if (picker != null) return
+        if (picker != null || pickerStarting) return
+        pickerStarting = true
+        panel?.visibility = View.INVISIBLE
+        ui.postDelayed({
+            Thread {
+                val bmp = try {
+                    screenshot()
+                } catch (e: Exception) {
+                    null
+                }
+                ui.post {
+                    pickerStarting = false
+                    if (bmp == null) {
+                        panel?.visibility = View.VISIBLE
+                        report("Не удалось заморозить экран (защищённый экран или частые запросы)")
+                    } else {
+                        showPicker(bmp)
+                    }
+                }
+            }.start()
+        }, 250)
+    }
+
+    private fun showPicker(bmp: Bitmap) {
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         windowManager = wm
-        synchronized(picked) { picked.clear() }
+        val dark = Color.parseColor("#01579B")
 
         val frame = FrameLayout(this)
-        frame.setOnTouchListener { _, e ->
-            if (e.action == MotionEvent.ACTION_UP) pickAt(e.rawX.toInt(), e.rawY.toInt())
-            true
+        val pv = PickerView(this, bmp)
+        frame.addView(
+            pv,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        pv.onChange = {
+            val t = pv.text()
+            if (t.isNotEmpty()) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("points", t))
+            }
         }
 
         val bg = GradientDrawable()
@@ -242,17 +278,66 @@ class ClickService : AccessibilityService(), Env {
         bg.cornerRadius = dp(16).toFloat()
 
         val bar = LinearLayout(this)
-        bar.orientation = LinearLayout.HORIZONTAL
-        bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setPadding(dp(12), dp(6), dp(6), dp(6))
+        bar.orientation = LinearLayout.VERTICAL
         bar.background = bg
+        bar.setPadding(dp(8), dp(8), dp(8), dp(8))
         bar.isClickable = true
 
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+
+        val bPoint = makeButton("Точка") {}
+        val bArea = makeButton("Область") {}
+        val bUndo = makeButton("↶") {}
+        val bDone = makeButton("Готово") {}
+
         val hint = TextView(this)
-        hint.text = "Тапайте по точкам   "
-        hint.setTextColor(Color.parseColor("#01579B"))
+        hint.setTextColor(dark)
+        hint.textSize = 12f
+        hint.setPadding(dp(4), dp(6), dp(4), 0)
+
+        fun paintMode(m: Int) {
+            bPoint.setBackgroundColor(if (m == 0) Color.parseColor("#0288D1") else Color.parseColor("#81D4FA"))
+            bPoint.setTextColor(if (m == 0) Color.WHITE else dark)
+            bArea.setBackgroundColor(if (m == 1) Color.parseColor("#0288D1") else Color.parseColor("#81D4FA"))
+            bArea.setTextColor(if (m == 1) Color.WHITE else dark)
+            hint.text = if (m == 0) {
+                "Ведите палец по лупе и отпустите: точка готова"
+            } else {
+                "Область: отметьте два угла подряд"
+            }
+        }
+        paintMode(0)
+
+        bPoint.setOnClickListener {
+            pv.setMode(0)
+            paintMode(0)
+        }
+        bArea.setOnClickListener {
+            pv.setMode(1)
+            paintMode(1)
+        }
+        bUndo.setOnClickListener { pv.undo() }
+        bDone.setOnClickListener {
+            val t = pv.text()
+            if (t.isNotEmpty()) {
+                Store.addLog(this, t)
+                Toast.makeText(this, "Скопировано, вставьте в скрипт", Toast.LENGTH_SHORT).show()
+            }
+            stopPicker()
+        }
+
+        for (b in listOf(bPoint, bArea, bUndo, bDone)) {
+            val p = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            p.setMargins(dp(2), 0, dp(2), 0)
+            row.addView(b, p)
+        }
+        bar.addView(row)
         bar.addView(hint)
-        bar.addView(makeButton("Готово") { stopPicker() })
 
         val barLp = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -271,40 +356,22 @@ class ClickService : AccessibilityService(), Env {
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         wm.addView(frame, lp)
         picker = frame
     }
 
     fun stopPicker() {
-        val p = picker ?: return
-        try {
-            windowManager?.removeView(p)
-        } catch (e: Exception) {
-        }
-        picker = null
-    }
-
-    private fun pickAt(x: Int, y: Int) {
-        Thread {
-            val color = try {
-                pixel(x, y)
+        pickerStarting = false
+        val p = picker
+        if (p != null) {
+            try {
+                windowManager?.removeView(p)
             } catch (e: Exception) {
-                "?"
             }
-            val text: String
-            val line: String
-            synchronized(picked) {
-                line = "point(p${picked.size + 1}, $x, $y); // $color"
-                picked.add(line)
-                text = picked.joinToString("\n")
-            }
-            Store.addLog(this, line)
-            ui.post {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("points", text))
-                Toast.makeText(this, "$x, $y  $color (скопировано)", Toast.LENGTH_SHORT).show()
-            }
-        }.start()
+            picker = null
+        }
+        panel?.visibility = View.VISIBLE
     }
 
     // ---- запуск скрипта ----
