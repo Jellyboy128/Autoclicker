@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -35,14 +36,24 @@ class ClickService : AccessibilityService(), Env {
         var instance: ClickService? = null
     }
 
+    private val ui = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
     private var panel: View? = null
+    private var toggleBtn: IconButton? = null
     private var picker: View? = null
     private val picked = ArrayList<String>()
     private var worker: Thread? = null
     private var lastShotAt = 0L
+
+    @Volatile
+    private var running = false
+
     @Volatile
     private var shotIntervalMs = 350L
+
+    private val dimTask = Runnable {
+        panel?.animate()?.alpha(0.35f)?.setDuration(400)?.start()
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -66,12 +77,138 @@ class ClickService : AccessibilityService(), Env {
 
     private fun report(msg: String) {
         Store.addLog(this, msg)
-        Handler(Looper.getMainLooper()).post {
+        ui.post {
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
     // ---- плавающая панель ----
+
+    private fun wake() {
+        ui.removeCallbacks(dimTask)
+        val p = panel ?: return
+        p.animate().cancel()
+        p.alpha = 1f
+        ui.postDelayed(dimTask, 3000)
+    }
+
+    private fun updateToggle() {
+        val b = toggleBtn ?: return
+        if (running) {
+            b.kind = IconButton.STOP
+            b.bgColor = Color.parseColor("#EF5350")
+            b.ink = Color.WHITE
+        } else {
+            b.kind = IconButton.PLAY
+            b.bgColor = Color.parseColor("#81D4FA")
+            b.ink = Color.parseColor("#01579B")
+        }
+        b.invalidate()
+    }
+
+    fun showPanel() {
+        if (panel != null) return
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        windowManager = wm
+
+        val bg = GradientDrawable()
+        bg.setColor(Color.parseColor("#B3E5FC"))
+        bg.cornerRadius = dp(26).toFloat()
+
+        val root = PanelLayout(this)
+        root.orientation = LinearLayout.HORIZONTAL
+        root.background = bg
+        root.setPadding(dp(4), dp(4), dp(4), dp(4))
+        root.gravity = Gravity.CENTER_VERTICAL
+        root.onTouchStart = { wake() }
+
+        val grip = IconButton(this, IconButton.GRIP)
+        val toggle = IconButton(this, IconButton.PLAY)
+        val pip = IconButton(this, IconButton.PIPETTE)
+        val close = IconButton(this, IconButton.CLOSE)
+        toggleBtn = toggle
+        running = worker?.isAlive == true
+        updateToggle()
+
+        toggle.setOnClickListener {
+            if (running) {
+                toggle.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                stopScript()
+            } else {
+                startScript()
+                if (running) toggle.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            }
+        }
+        pip.setOnClickListener { startPicker() }
+        close.setOnClickListener {
+            stopScript()
+            stopPicker()
+            hidePanel()
+        }
+
+        val mk = {
+            val p = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            p.setMargins(dp(2), dp(2), dp(2), dp(2))
+            p
+        }
+        for (v in listOf(grip, toggle, pip, close)) root.addView(v, mk())
+
+        val dm = resources.displayMetrics
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = PanelPrefs.x(this, dp(16)).coerceIn(0, maxOf(0, dm.widthPixels - dp(60)))
+        lp.y = PanelPrefs.y(this, dp(200)).coerceIn(0, maxOf(0, dm.heightPixels - dp(60)))
+
+        var startX = 0
+        var startY = 0
+        var touchX = 0f
+        var touchY = 0f
+        grip.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = lp.x
+                    startY = lp.y
+                    touchX = e.rawX
+                    touchY = e.rawY
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    lp.x = startX + (e.rawX - touchX).toInt()
+                    lp.y = startY + (e.rawY - touchY).toInt()
+                    wm.updateViewLayout(root, lp)
+                }
+                MotionEvent.ACTION_UP -> {
+                    PanelPrefs.save(this, lp.x, lp.y)
+                }
+            }
+            true
+        }
+
+        wm.addView(root, lp)
+        panel = root
+        wake()
+    }
+
+    fun hidePanel() {
+        ui.removeCallbacks(dimTask)
+        toggleBtn = null
+        val p = panel ?: return
+        try {
+            windowManager?.removeView(p)
+        } catch (e: Exception) {
+        }
+        panel = null
+    }
+
+    // ---- пипетка ----
 
     private fun makeButton(label: String, onClick: () -> Unit): Button {
         val b = Button(this)
@@ -87,92 +224,6 @@ class ClickService : AccessibilityService(), Env {
         b.setOnClickListener { onClick() }
         return b
     }
-
-    fun showPanel() {
-        if (panel != null) return
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        windowManager = wm
-
-        val bg = GradientDrawable()
-        bg.setColor(Color.parseColor("#B3E5FC"))
-        bg.cornerRadius = dp(16).toFloat()
-
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.HORIZONTAL
-        root.background = bg
-        root.setPadding(dp(6), dp(6), dp(6), dp(6))
-        root.gravity = Gravity.CENTER_VERTICAL
-
-        val handle = TextView(this)
-        handle.text = "☰"
-        handle.textSize = 22f
-        handle.setTextColor(Color.parseColor("#01579B"))
-        handle.setPadding(dp(10), 0, dp(10), 0)
-        root.addView(handle)
-
-        val btnParams = {
-            val p = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            p.marginStart = dp(4)
-            p
-        }
-        root.addView(makeButton("Старт") { startScript() }, btnParams())
-        root.addView(makeButton("Стоп") { stopScript() }, btnParams())
-        root.addView(makeButton("Пипетка") { startPicker() }, btnParams())
-        root.addView(makeButton("✕") {
-            stopScript()
-            stopPicker()
-            hidePanel()
-        }, btnParams())
-
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        )
-        lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = dp(16)
-        lp.y = dp(200)
-
-        var startX = 0
-        var startY = 0
-        var touchX = 0f
-        var touchY = 0f
-        handle.setOnTouchListener { _, e ->
-            when (e.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = lp.x
-                    startY = lp.y
-                    touchX = e.rawX
-                    touchY = e.rawY
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    lp.x = startX + (e.rawX - touchX).toInt()
-                    lp.y = startY + (e.rawY - touchY).toInt()
-                    wm.updateViewLayout(root, lp)
-                }
-            }
-            true
-        }
-
-        wm.addView(root, lp)
-        panel = root
-    }
-
-    fun hidePanel() {
-        val p = panel ?: return
-        try {
-            windowManager?.removeView(p)
-        } catch (e: Exception) {
-        }
-        panel = null
-    }
-
-    // ---- пипетка ----
 
     fun startPicker() {
         if (picker != null) return
@@ -248,7 +299,7 @@ class ClickService : AccessibilityService(), Env {
                 text = picked.joinToString("\n")
             }
             Store.addLog(this, line)
-            Handler(Looper.getMainLooper()).post {
+            ui.post {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("points", text))
                 Toast.makeText(this, "$x, $y  $color (скопировано)", Toast.LENGTH_SHORT).show()
@@ -290,9 +341,14 @@ class ClickService : AccessibilityService(), Env {
                 report("Ошибка, строка ${e.line}: ${e.message}")
             } catch (e: Exception) {
                 report("Сбой: ${e.message}")
+            } finally {
+                running = false
+                ui.post { updateToggle() }
             }
         }
         worker = t
+        running = true
+        updateToggle()
         t.start()
     }
 
@@ -336,34 +392,7 @@ class ClickService : AccessibilityService(), Env {
         return String.format("#%06X", b.getPixel(x, y) and 0xFFFFFF)
     }
 
-        fun findOld(color: String, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray? {
-        val target = Color.parseColor(color)
-        val b = screenshot()
-        val l = maxOf(0, minOf(x1, x2))
-        val t = maxOf(0, minOf(y1, y2))
-        val r = minOf(b.width - 1, maxOf(x1, x2))
-        val bt = minOf(b.height - 1, maxOf(y1, y2))
-        if (r < l || bt < t) return null
-        val w = r - l + 1
-        val h = bt - t + 1
-        val px = IntArray(w * h)
-        b.getPixels(px, 0, w, l, t, w, h)
-        val tr = Color.red(target)
-        val tg = Color.green(target)
-        val tb = Color.blue(target)
-        for (i in px.indices) {
-            val p = px[i]
-            if (abs(Color.red(p) - tr) <= tol &&
-                abs(Color.green(p) - tg) <= tol &&
-                abs(Color.blue(p) - tb) <= tol
-            ) {
-                return intArrayOf(l + i % w, t + i / w)
-            }
-        }
-        return null
-    }
-
-     override fun find(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray? {
+    override fun find(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray? {
         val targets = colors.map { Color.parseColor(it) }
         val b = screenshot()
         val l = maxOf(0, minOf(x1, x2))
@@ -391,8 +420,8 @@ class ClickService : AccessibilityService(), Env {
         }
         return null
     }
-    
-        override fun findAll(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Array<IntArray?> {
+
+    override fun findAll(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Array<IntArray?> {
         val targets = colors.map { Color.parseColor(it) }
         val res = arrayOfNulls<IntArray>(targets.size)
         val b = screenshot()
@@ -425,8 +454,8 @@ class ClickService : AccessibilityService(), Env {
             if (left == 0) break
         }
         return res
-        }
-    
+    }
+
     private fun screenshot(): Bitmap {
         val wait = shotIntervalMs - (System.currentTimeMillis() - lastShotAt)
         if (wait > 0) Thread.sleep(wait)
