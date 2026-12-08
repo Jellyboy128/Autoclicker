@@ -169,7 +169,7 @@ repeat(forever) {
             }
         })
 
-        setContentView(scroll)
+        setContentView(SuggestBar.attach(this, scroll, scriptEdit))
         refresh(null)
     }
 
