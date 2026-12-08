@@ -177,6 +177,16 @@ repeat(forever) {
         super.onResume()
         showLog()
         editor.rehighlight()
+        getSharedPreferences("autoclicker", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(logListener)
+    }
+
+    private val logListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "log") showLog()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        getSharedPreferences("autoclicker", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(logListener)
     }
 
     private fun showLog() {
