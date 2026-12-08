@@ -2,7 +2,6 @@ package com.example.autoclicker
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.provider.Settings
@@ -20,9 +19,10 @@ import android.widget.TextView
 import android.widget.Toast
 
 class MainActivity : Activity() {
-    private val bg = Color.parseColor("#E1F5FE")
-    private val accent = Color.parseColor("#81D4FA")
-    private val dark = Color.parseColor("#01579B")
+    private var shownTheme = -1
+    private val bg: Int get() = Color.parseColor("#E1F5FE")
+    private val accent: Int get() = Color.parseColor("#81D4FA")
+    private val dark: Int get() = Color.parseColor("#01579B")
 
     private lateinit var spinner: Spinner
     private lateinit var nameEdit: EditText
@@ -73,6 +73,8 @@ repeat(forever) {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Theme.load(this)
+        shownTheme = Theme.cur.id
         val scroll = ScrollView(this)
         scroll.setBackgroundColor(bg)
         val root = LinearLayout(this)
@@ -107,8 +109,15 @@ repeat(forever) {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                 if (pos in names.indices) {
                     val n = names[pos]
-                    nameEdit.setText(n)
-                    scriptEdit.setText(Store.load(this@MainActivity, n))
+                    val dt = Theme.draftText
+                    if (dt != null && System.currentTimeMillis() - Theme.draftAt < 3000) {
+                        nameEdit.setText(Theme.draftName ?: n)
+                        scriptEdit.setText(dt)
+                    } else {
+                        nameEdit.setText(n)
+                        scriptEdit.setText(Store.load(this@MainActivity, n))
+                    }
+                    Theme.draftText = null
                     Store.setActive(this@MainActivity, n)
                 }
             }
@@ -175,6 +184,13 @@ repeat(forever) {
 
     override fun onResume() {
         super.onResume()
+        if (Theme.cur.id != shownTheme) {
+            Theme.draftText = scriptEdit.text.toString()
+            Theme.draftName = nameEdit.text.toString()
+            Theme.draftAt = System.currentTimeMillis()
+            recreate()
+            return
+        }
         showLog()
         editor.rehighlight()
         getSharedPreferences("autoclicker", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(logListener)
