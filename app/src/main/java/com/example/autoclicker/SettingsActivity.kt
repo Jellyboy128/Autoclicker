@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -18,9 +17,9 @@ import android.widget.TextView
 import android.widget.Toast
 
 class SettingsActivity : Activity() {
-    private val bg = Color.parseColor("#E1F5FE")
-    private val accent = Color.parseColor("#81D4FA")
-    private val dark = Color.parseColor("#01579B")
+    private val bg: Int get() = Color.parseColor("#E1F5FE")
+    private val accent: Int get() = Color.parseColor("#81D4FA")
+    private val dark: Int get() = Color.parseColor("#01579B")
 
     private lateinit var desc: TextView
     private lateinit var preview: TextView
@@ -76,6 +75,7 @@ class SettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Theme.load(this)
         val scroll = ScrollView(this)
         scroll.setBackgroundColor(bg)
         val root = LinearLayout(this)
@@ -94,6 +94,35 @@ class SettingsActivity : Activity() {
         header.addView(btn("← Назад") { finish() })
         root.addView(header)
 
+        root.addView(label("Оформление", 18f))
+        val themeRow = LinearLayout(this)
+        themeRow.orientation = LinearLayout.HORIZONTAL
+        for (p in Theme.all) {
+            val card = LinearLayout(this)
+            card.orientation = LinearLayout.VERTICAL
+            card.gravity = Gravity.CENTER_HORIZONTAL
+            card.setPadding(dp(4), dp(4), dp(4), dp(4))
+            card.addView(
+                ThemeSwatch(this, p, p.id == Theme.cur.id),
+                LinearLayout.LayoutParams(dp(64), dp(40))
+            )
+            val nm = TextView(this)
+            nm.text = p.name
+            nm.textSize = 11f
+            nm.setTextColor(dark)
+            nm.gravity = Gravity.CENTER
+            card.addView(nm)
+            card.setOnClickListener {
+                Theme.set(this, p.id)
+                ClickService.instance?.let { s ->
+                    s.hidePanel()
+                    s.showPanel()
+                }
+                recreate()
+            }
+            themeRow.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        root.addView(themeRow)
         root.addView(label("Редактор", 18f))
         val hintsSwitch = android.widget.Switch(this)
         hintsSwitch.text = "Подсказки команд при вводе"
