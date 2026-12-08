@@ -102,7 +102,7 @@ class SettingsActivity : Activity() {
 
         val tabs = LinearLayout(this)
         tabs.orientation = LinearLayout.HORIZONTAL
-        val names = arrayOf("Оформление", "Редактор", "Помощь")
+        val names = arrayOf("Редактор", "Оформление", "Помощь")
         for (i in names.indices) {
             val b = btn(names[i]) { selectTab(i) }
             b.textSize = 13f
@@ -136,8 +136,8 @@ class SettingsActivity : Activity() {
         }
         content.removeAllViews()
         when (i) {
-            0 -> buildThemes()
-            1 -> buildEditor()
+            0 -> buildEditor()
+            1 -> buildThemes()
             else -> buildHelp()
         }
     }
