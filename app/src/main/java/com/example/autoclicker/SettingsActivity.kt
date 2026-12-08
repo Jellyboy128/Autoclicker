@@ -13,16 +13,19 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
 class SettingsActivity : Activity() {
     private val bg: Int get() = Color.parseColor("#E1F5FE")
     private val accent: Int get() = Color.parseColor("#81D4FA")
+    private val active: Int get() = Color.parseColor("#0288D1")
     private val dark: Int get() = Color.parseColor("#01579B")
 
-    private lateinit var desc: TextView
-    private lateinit var preview: TextView
+    private lateinit var content: LinearLayout
+    private val tabButtons = ArrayList<Button>()
+    private var tab = 0
 
     private val sample = "color(c1, \"#61D224\");\n" +
         "color(c2, \"#308EF5\");\n" +
@@ -31,8 +34,8 @@ class SettingsActivity : Activity() {
         "}"
 
     private val descriptions = arrayOf(
-        "Яркая заливка: цветовой код и имя цвета заливаются этим цветом, а буквы сверху автоматически чёрные или белые. Самый заметный вариант.",
-        "Цвет текста: цветовой код и имя цвета просто окрашиваются в свой цвет, без заливки. Очень светлые цвета получают тёмную подложку, чтобы их было видно.",
+        "Яркая заливка: цветовой код и имя цвета заливаются этим цветом, а буквы сверху автоматически чёрные или белые. Очень светлые цвета (например белый) получают чуть серую заливку, чтобы их было видно. Самый заметный вариант.",
+        "Цвет текста: цветовой код и имя цвета просто окрашиваются в свой цвет, без заливки. Очень светлые цвета (например белый) получают серую подложку, чтобы их было видно.",
         "Стандарт: как раньше, без подсветки цветов. Коды цветов остаются обычными зелёными строками, имена цветов не подсвечиваются."
     )
 
@@ -57,6 +60,15 @@ class SettingsActivity : Activity() {
         return t
     }
 
+    private fun note(text: String): TextView {
+        val t = TextView(this)
+        t.text = text
+        t.textSize = 13f
+        t.setTextColor(dark)
+        t.setPadding(0, dp(4), 0, dp(8))
+        return t
+    }
+
     private fun openUrl(url: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -65,17 +77,11 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun applyMode(p: Int) {
-        HlPrefs.set(this, p)
-        desc.text = descriptions[p]
-        val ed = Editable.Factory.getInstance().newEditable(sample)
-        Highlighter.apply(ed, p)
-        preview.text = ed
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Theme.load(this)
+        tab = savedInstanceState?.getInt("tab") ?: 0
+
         val scroll = ScrollView(this)
         scroll.setBackgroundColor(bg)
         val root = LinearLayout(this)
@@ -94,7 +100,53 @@ class SettingsActivity : Activity() {
         header.addView(btn("← Назад") { finish() })
         root.addView(header)
 
-        root.addView(label("Оформление", 18f))
+        val tabs = LinearLayout(this)
+        tabs.orientation = LinearLayout.HORIZONTAL
+        val names = arrayOf("Оформление", "Редактор", "Помощь")
+        for (i in names.indices) {
+            val b = btn(names[i]) { selectTab(i) }
+            b.textSize = 13f
+            b.setPadding(dp(4), 0, dp(4), 0)
+            tabButtons.add(b)
+            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            lp.setMargins(dp(2), dp(10), dp(2), dp(6))
+            tabs.addView(b, lp)
+        }
+        root.addView(tabs)
+
+        content = LinearLayout(this)
+        content.orientation = LinearLayout.VERTICAL
+        root.addView(content)
+
+        setContentView(scroll)
+        selectTab(tab)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("tab", tab)
+    }
+
+    private fun selectTab(i: Int) {
+        tab = i
+        for (k in tabButtons.indices) {
+            val sel = k == i
+            tabButtons[k].setBackgroundColor(if (sel) active else accent)
+            tabButtons[k].setTextColor(if (sel) Color.WHITE else dark)
+        }
+        content.removeAllViews()
+        when (i) {
+            0 -> buildThemes()
+            1 -> buildEditor()
+            else -> buildHelp()
+        }
+    }
+
+    // ---- вкладка «Оформление» ----
+
+    private fun buildThemes() {
+        content.addView(label("Цветовая тема", 16f))
+        content.addView(note("Выберите оформление приложения. Цвета меняются сразу."))
         val themeRow = LinearLayout(this)
         themeRow.orientation = LinearLayout.HORIZONTAL
         for (p in Theme.all) {
@@ -122,31 +174,34 @@ class SettingsActivity : Activity() {
             }
             themeRow.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
-        root.addView(themeRow)
-        root.addView(label("Редактор", 18f))
-        val hintsSwitch = android.widget.Switch(this)
+        content.addView(themeRow)
+    }
+
+    // ---- вкладка «Редактор» ----
+
+    private fun buildEditor() {
+        content.addView(label("Подсказки при вводе", 16f))
+        val hintsSwitch = Switch(this)
         hintsSwitch.text = "Подсказки команд при вводе"
         hintsSwitch.setTextColor(dark)
         hintsSwitch.isChecked = SuggestPrefs.enabled(this)
         hintsSwitch.setOnCheckedChangeListener { _, v -> SuggestPrefs.set(this, v) }
-        root.addView(hintsSwitch)
-        val hintsDesc = TextView(this)
-        hintsDesc.text = "Когда вы печатаете слово, над клавиатурой появляется узкая полоса с подходящими командами. Нажмите на команду, чтобы вставить её."
-        hintsDesc.textSize = 13f
-        hintsDesc.setTextColor(dark)
-        hintsDesc.setPadding(0, dp(4), 0, dp(8))
-        root.addView(hintsDesc)
-        root.addView(label("Подсветка цветов в редакторе", 16f))
+        content.addView(hintsSwitch)
+        content.addView(
+            note("Когда вы печатаете слово, над клавиатурой появляется узкая полоса с подходящими командами. Нажмите на команду, чтобы вставить её.")
+        )
+
+        content.addView(label("Подсветка цветов в редакторе", 16f))
 
         val seek = SeekBar(this)
         seek.max = 2
         seek.progress = HlPrefs.get(this)
         seek.progressTintList = ColorStateList.valueOf(dark)
         seek.thumbTintList = ColorStateList.valueOf(dark)
-        root.addView(seek)
+        content.addView(seek)
 
-        val names = LinearLayout(this)
-        names.orientation = LinearLayout.HORIZONTAL
+        val labels = LinearLayout(this)
+        labels.orientation = LinearLayout.HORIZONTAL
         val gravities = intArrayOf(Gravity.START, Gravity.CENTER_HORIZONTAL, Gravity.END)
         val texts = arrayOf("Яркая заливка", "Цвет текста", "Стандарт")
         for (i in 0..2) {
@@ -155,23 +210,31 @@ class SettingsActivity : Activity() {
             t.textSize = 12f
             t.setTextColor(dark)
             t.gravity = gravities[i]
-            names.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            labels.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
-        root.addView(names)
+        content.addView(labels)
 
-        desc = TextView(this)
+        val desc = TextView(this)
         desc.setTextColor(dark)
         desc.setPadding(0, dp(10), 0, dp(10))
-        root.addView(desc)
+        content.addView(desc)
 
-        root.addView(label("Пример"))
-        preview = TextView(this)
+        content.addView(label("Пример"))
+        val preview = TextView(this)
         preview.typeface = Typeface.MONOSPACE
         preview.textSize = 13f
         preview.setTextColor(Color.parseColor("#263238"))
         preview.setBackgroundColor(Color.WHITE)
         preview.setPadding(dp(12), dp(12), dp(12), dp(12))
-        root.addView(preview)
+        content.addView(preview)
+
+        fun applyMode(p: Int) {
+            HlPrefs.set(this, p)
+            desc.text = descriptions[p]
+            val ed = Editable.Factory.getInstance().newEditable(sample)
+            Highlighter.apply(ed, p)
+            preview.text = ed
+        }
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
@@ -182,16 +245,19 @@ class SettingsActivity : Activity() {
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
         applyMode(seek.progress)
+    }
 
-        root.addView(label("Помощь", 16f))
-        root.addView(btn("? Справка и команды") { Help.show(this) })
+    // ---- вкладка «Помощь» ----
 
-        root.addView(label("Ссылки", 16f))
-        root.addView(btn("Telegram-канал") { openUrl("https://t.me/Autoclicker_btw") })
-        root.addView(btn("YouTube-канал") {
+    private fun buildHelp() {
+        content.addView(label("Справка", 16f))
+        content.addView(note("Список всех команд и короткий туториал."))
+        content.addView(btn("? Справка и команды") { Help.show(this) })
+
+        content.addView(label("Ссылки", 16f))
+        content.addView(btn("Telegram-канал") { openUrl("https://t.me/Autoclicker_btw") })
+        content.addView(btn("YouTube-канал") {
             openUrl("https://youtube.com/@jellyboy128?si=G0Ob9ThWurAPgzB5")
         })
-
-        setContentView(scroll)
     }
 }
