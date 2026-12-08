@@ -7,7 +7,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -60,6 +59,7 @@ class ClickService : AccessibilityService(), Env {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        Theme.load(this)
         showPanel()
     }
 
