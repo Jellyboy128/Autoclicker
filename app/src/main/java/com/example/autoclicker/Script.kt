@@ -56,10 +56,10 @@ class Lexer(private val s: String) {
                 }
                 else -> {
                     val two = if (i + 1 < s.length) s.substring(i, i + 2) else ""
-                    if (two == "==" || two == "!=" || two == "&&" || two == "||") {
+                        if (two == "==" || two == "!=" || two == "&&" || two == "||" || two == "<=" || two == ">=") {
                         out.add(Tok(T.SYM, two, line))
                         i += 2
-                    } else if ("(){};,!".indexOf(c) >= 0) {
+                    } else if ("(){};,!<>".indexOf(c) >= 0) {
                         out.add(Tok(T.SYM, c.toString(), line))
                         i++
                     } else {
@@ -238,7 +238,7 @@ class Parser(private val toks: List<Tok>) {
 
     private fun parseCmp(): Expr {
         val l = parseUnary()
-        if (isSym("==") || isSym("!=")) {
+        if (isSym("==") || isSym("!=") || isSym("<") || isSym(">") || isSym("<=") || isSym(">=")) {
             val op = next()
             return Bin(op.line, op.text, l, parseUnary())
         }
@@ -398,6 +398,10 @@ class Interpreter(private val env: Env) {
             "&&" -> toBool(eval(e.l), e.line) && toBool(eval(e.r), e.line)
             "||" -> toBool(eval(e.l), e.line) || toBool(eval(e.r), e.line)
             "==" -> same(eval(e.l), eval(e.r))
+            "<" -> cmp(e) < 0
+            ">" -> cmp(e) > 0
+            "<=" -> cmp(e) <= 0
+            ">=" -> cmp(e) >= 0
             else -> !same(eval(e.l), eval(e.r))
         }
         is Func -> func(e)
@@ -410,6 +414,7 @@ class Interpreter(private val env: Env) {
                 if (a.size != 2) throw ScriptError(f.line, "pixel(x, y) ожидает точку или 2 числа")
                 env.pixel(toInt(a[0], f.line, "pixel"), toInt(a[1], f.line, "pixel"))
             }
+            "random" -> randomFn(f)
             "findcolor" -> findColorFn(f)
             else -> throw ScriptError(f.line, "Неизвестная функция: ${f.name}")
         }
@@ -500,6 +505,30 @@ class Interpreter(private val env: Env) {
         }
         return res.ok
     }
+
+    private val rnd = java.util.Random()
+
+    private fun between(a: Int, b: Int): Int {
+        val lo = minOf(a, b)
+        val hi = maxOf(a, b)
+        return lo + rnd.nextInt(hi - lo + 1)
+    }
+
+    private fun randomFn(f: Func): Any {
+        val a = f.args.flatMap { flat(eval(it)) }
+        fun n(i: Int) = toInt(a[i], f.line, "random")
+        return when (a.size) {
+            2 -> between(n(0), n(1))
+            4 -> Pt(between(n(0), n(2)), between(n(1), n(3)))
+            else -> throw ScriptError(
+                f.line,
+                "random: нужно 2 числа (число от a до b) или 4 числа / 2 точки (случайная точка в области)"
+            )
+        }
+    }
+
+    private fun cmp(e: Bin): Int =
+        toInt(eval(e.l), e.line, "сравнение").compareTo(toInt(eval(e.r), e.line, "сравнение"))
 
     private fun same(a: Any, b: Any): Boolean =
         if (a is String && b is String) a.equals(b, ignoreCase = true) else a == b
