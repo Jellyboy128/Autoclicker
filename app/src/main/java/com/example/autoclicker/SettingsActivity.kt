@@ -94,6 +94,19 @@ class SettingsActivity : Activity() {
         header.addView(btn("← Назад") { finish() })
         root.addView(header)
 
+        root.addView(label("Редактор", 18f))
+        val hintsSwitch = android.widget.Switch(this)
+        hintsSwitch.text = "Подсказки команд при вводе"
+        hintsSwitch.setTextColor(dark)
+        hintsSwitch.isChecked = SuggestPrefs.enabled(this)
+        hintsSwitch.setOnCheckedChangeListener { _, v -> SuggestPrefs.set(this, v) }
+        root.addView(hintsSwitch)
+        val hintsDesc = TextView(this)
+        hintsDesc.text = "Когда вы печатаете слово, над клавиатурой появляется узкая полоса с подходящими командами. Нажмите на команду, чтобы вставить её."
+        hintsDesc.textSize = 13f
+        hintsDesc.setTextColor(dark)
+        hintsDesc.setPadding(0, dp(4), 0, dp(8))
+        root.addView(hintsDesc)
         root.addView(label("Подсветка цветов в редакторе", 16f))
 
         val seek = SeekBar(this)
