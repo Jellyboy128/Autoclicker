@@ -39,7 +39,7 @@ object Highlighter {
 
     private val keywords = setOf("if", "else", "repeat", "forever", "point", "color", "while")
     private val commands = setOf(
-        "click", "tap", "sleep", "wait", "swipe", "log", "stop", "break", "fps", "pixel", "findcolor"
+        "click", "tap", "sleep", "wait", "swipe", "log", "stop", "break", "fps", "pixel", "findcolor", "random"
     )
     private val specials = setOf("found", "foundx", "foundy", "foundcolor", "true", "false")
 
