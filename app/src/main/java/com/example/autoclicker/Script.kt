@@ -35,7 +35,8 @@ class Lexer(private val s: String) {
                 c == '/' && i + 1 < s.length && s[i + 1] == '/' -> {
                     while (i < s.length && s[i] != '\n') i++
                 }
-                c.isDigit() || (c == '-' && i + 1 < s.length && s[i + 1].isDigit()) -> {
+                c.isDigit() || (c == '-' && i + 1 < s.length && s[i + 1].isDigit() &&
+                    (out.isEmpty() || (out.last().type == T.SYM && out.last().text != ")"))) -> {
                     val st = i
                     i++
                     while (i < s.length && s[i].isDigit()) i++
@@ -59,7 +60,7 @@ class Lexer(private val s: String) {
                         if (two == "==" || two == "!=" || two == "&&" || two == "||" || two == "<=" || two == ">=") {
                         out.add(Tok(T.SYM, two, line))
                         i += 2
-                    } else if ("(){};,!<>".indexOf(c) >= 0) {
+                    } else if ("(){};,!<>+-*/%".indexOf(c) >= 0) {
                         out.add(Tok(T.SYM, c.toString(), line))
                         i++
                     } else {
@@ -88,6 +89,7 @@ class While(line: Int, val cond: Expr, val body: List<Stmt>) : Stmt(line)
 class If(line: Int, val cond: Expr, val then: List<Stmt>, val els: List<Stmt>) : Stmt(line)
 class PointDef(line: Int, val name: String, val x: Expr, val y: Expr) : Stmt(line)
 class ColorDef(line: Int, val name: String, val value: Expr) : Stmt(line)
+class SetStmt(line: Int, val name: String, val value: Expr) : Stmt(line)
 
 class Parser(private val toks: List<Tok>) {
     private var p = 0
@@ -191,6 +193,18 @@ class Parser(private val toks: List<Tok>) {
                 if (isSym(";")) next()
                 PointDef(t.line, nt.text.lowercase(), px, py)
             }
+            "set" -> {
+                expectSym("(")
+                val sn = next()
+                if (sn.type != T.IDENT && sn.type != T.STR) {
+                    throw ScriptError(sn.line, "set: сначала имя, например set(n, 0)")
+                }
+                expectSym(",")
+                val sv = parseExpr()
+                expectSym(")")
+                if (isSym(";")) next()
+                SetStmt(t.line, sn.text.lowercase(), sv)
+            }
             "color" -> {
                 expectSym("(")
                 val cn = next()
@@ -237,15 +251,37 @@ class Parser(private val toks: List<Tok>) {
     }
 
     private fun parseCmp(): Expr {
-        val l = parseUnary()
+        val l = parseAdd()
         if (isSym("==") || isSym("!=") || isSym("<") || isSym(">") || isSym("<=") || isSym(">=")) {
             val op = next()
-            return Bin(op.line, op.text, l, parseUnary())
+            return Bin(op.line, op.text, l, parseAdd())
+        }
+        return l
+    }
+
+    private fun parseAdd(): Expr {
+        var l = parseMul()
+        while (isSym("+") || isSym("-")) {
+            val op = next()
+            l = Bin(op.line, op.text, l, parseMul())
+        }
+        return l
+    }
+
+    private fun parseMul(): Expr {
+        var l = parseUnary()
+        while (isSym("*") || isSym("/") || isSym("%")) {
+            val op = next()
+            l = Bin(op.line, op.text, l, parseUnary())
         }
         return l
     }
 
     private fun parseUnary(): Expr {
+        if (isSym("-")) {
+            val m = next()
+            return Bin(m.line, "-", Num(m.line, 0), parseUnary())
+        }
         if (isSym("!")) {
             val t = next()
             return Not(t.line, parseUnary())
@@ -285,6 +321,8 @@ class Interpreter(private val env: Env) {
     private var foundColor = ""
     private val points = HashMap<String, Pt>()
     private val colors = HashMap<String, String>()
+    private val vars = HashMap<String, Any>()
+    private val reserved = setOf("found", "foundx", "foundy", "foundcolor", "true", "false", "forever")
 
     fun runOnce(prog: List<Stmt>) {
         loopDepth = 0
@@ -310,6 +348,9 @@ class Interpreter(private val env: Env) {
                         throw ScriptError(s.line, "color: нужен цвет вида \"#RRGGBB\"")
                     }
                     colors[s.name] = cv
+                }
+                is SetStmt -> {
+                    assign(s.name, eval(s.value), s.line)
                 }
                 is Repeat -> {
                     val cnt = s.count
@@ -353,6 +394,38 @@ class Interpreter(private val env: Env) {
         }
     }
 
+    private fun assign(name: String, v: Any, line: Int) {
+        if (name in reserved) throw ScriptError(line, "set: имя «$name» занято, выберите другое")
+        points.remove(name)
+        colors.remove(name)
+        vars.remove(name)
+        when (v) {
+            is Pt -> points[name] = v
+            is String -> {
+                if (!Regex("#[0-9a-fA-F]{6}").matches(v)) {
+                    throw ScriptError(line, "set: строка должна быть цветом вида \"#RRGGBB\"")
+                }
+                colors[name] = v
+            }
+            is Int, is Boolean -> vars[name] = v
+            else -> throw ScriptError(line, "set: это значение нельзя сохранить")
+        }
+    }
+
+    private fun arith(e: Bin): Int {
+        val a = toInt(eval(e.l), e.line, "вычисление")
+        val b = toInt(eval(e.r), e.line, "вычисление")
+        return when (e.op) {
+            "+" -> a + b
+            "-" -> a - b
+            "*" -> a * b
+            else -> {
+                if (b == 0) throw ScriptError(e.line, "деление на ноль")
+                if (e.op == "/") a / b else a % b
+            }
+        }
+    }
+
     private fun flat(v: Any): List<Any> = if (v is Pt) listOf(v.x, v.y) else listOf(v)
 
     private fun call(c: Call) {
@@ -365,7 +438,7 @@ class Interpreter(private val env: Env) {
             "click", "tap" -> { need(2); env.click(n(0), n(1)) }
             "sleep", "wait" -> { need(1); env.sleep(n(0).toLong()) }
             "swipe" -> { need(5); env.swipe(n(0), n(1), n(2), n(3), n(4).toLong()) }
-            "log" -> { need(1); env.log(a[0].toString()) }
+            "log" -> env.log(a.joinToString(" "))
             "fps" -> {
                 need(1)
                 if (n(0) < 1 || n(0) > 3) {
@@ -379,7 +452,7 @@ class Interpreter(private val env: Env) {
         }
     }
 
-    private fun lookup(e: Var): Any = points[e.name] ?: colors[e.name] ?: when (e.name) {
+    private fun lookup(e: Var): Any = points[e.name] ?: colors[e.name] ?: vars[e.name] ?: when (e.name) {
         "found" -> Pt(foundX, foundY)
         "foundx" -> foundX
         "foundy" -> foundY
@@ -402,6 +475,7 @@ class Interpreter(private val env: Env) {
             ">" -> cmp(e) > 0
             "<=" -> cmp(e) <= 0
             ">=" -> cmp(e) >= 0
+            "+", "-", "*", "/", "%" -> arith(e)
             else -> !same(eval(e.l), eval(e.r))
         }
         is Func -> func(e)
