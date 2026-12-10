@@ -142,10 +142,10 @@ repeat(forever) {
         saveIcon.setOnClickListener {
             ScriptIO.export(this, scriptEdit.text.toString(), nameEdit.text.toString())
         }
-        val iconLp1 = LinearLayout.LayoutParams(dp(36), dp(36))
-        iconLp1.setMargins(dp(4), dp(8), 0, 0)
-        val iconLp2 = LinearLayout.LayoutParams(dp(36), dp(36))
-        iconLp2.setMargins(dp(8), dp(8), 0, 0)
+        val iconLp1 = LinearLayout.LayoutParams(dp(28), dp(28))
+        iconLp1.setMargins(0, dp(6), 0, dp(4))
+        val iconLp2 = LinearLayout.LayoutParams(dp(28), dp(28))
+        iconLp2.setMargins(dp(3), dp(6), 0, dp(4))
         scriptHeader.addView(copyIcon, iconLp1)
         scriptHeader.addView(saveIcon, iconLp2)
         root.addView(scriptHeader)
