@@ -45,12 +45,12 @@ class TouchMarks(private val ctx: Context) {
     private fun add(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
         val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val d = ctx.resources.displayMetrics.density
-        val size = (44 * d).toInt()
+        val size = (18 * d).toInt()
         val v = View(ctx)
         val g = GradientDrawable()
         g.shape = GradientDrawable.OVAL
         g.setColor(0x99FFFFFF.toInt())
-        g.setStroke((2 * d).toInt(), 0x55000000)
+        g.setStroke((1.5f * d).toInt(), 0x55000000)
         v.background = g
         val lp = WindowManager.LayoutParams(
             size,
