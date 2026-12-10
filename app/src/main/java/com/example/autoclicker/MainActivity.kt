@@ -132,7 +132,23 @@ repeat(forever) {
         nameEdit.setTextColor(dark)
         root.addView(nameEdit)
 
-        root.addView(label("Скрипт"))
+        val scriptHeader = LinearLayout(this)
+        scriptHeader.orientation = LinearLayout.HORIZONTAL
+        scriptHeader.gravity = Gravity.CENTER_VERTICAL
+        scriptHeader.addView(label("Скрипт"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val copyIcon = MiniIcon(this, MiniIcon.COPY)
+        copyIcon.setOnClickListener { ScriptIO.copy(this, scriptEdit.text.toString()) }
+        val saveIcon = MiniIcon(this, MiniIcon.SAVE)
+        saveIcon.setOnClickListener {
+            ScriptIO.export(this, scriptEdit.text.toString(), nameEdit.text.toString())
+        }
+        val iconLp1 = LinearLayout.LayoutParams(dp(36), dp(36))
+        iconLp1.setMargins(dp(4), dp(8), 0, 0)
+        val iconLp2 = LinearLayout.LayoutParams(dp(36), dp(36))
+        iconLp2.setMargins(dp(8), dp(8), 0, 0)
+        scriptHeader.addView(copyIcon, iconLp1)
+        scriptHeader.addView(saveIcon, iconLp2)
+        root.addView(scriptHeader)
         editor = CodeEditor(this)
         scriptEdit = editor.edit
         scriptEdit.setText(sample)
