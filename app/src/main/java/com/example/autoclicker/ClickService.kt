@@ -42,6 +42,7 @@ class ClickService : AccessibilityService(), Env {
     private var picker: View? = null
     private var worker: Thread? = null
     private var lastShotAt = 0L
+    private val marks by lazy { TouchMarks(this) }
 
     @Volatile
     private var running = false
@@ -429,6 +430,7 @@ class ClickService : AccessibilityService(), Env {
     override fun click(x: Int, y: Int) {
         val path = Path()
         path.moveTo(x.toFloat(), y.toFloat())
+        marks.show(x, y, x, y, 0)
         gesture(path, 50)
     }
 
@@ -436,6 +438,7 @@ class ClickService : AccessibilityService(), Env {
         val path = Path()
         path.moveTo(x1.toFloat(), y1.toFloat())
         path.lineTo(x2.toFloat(), y2.toFloat())
+        marks.show(x1, y1, x2, y2, ms)
         gesture(path, ms)
     }
 
@@ -524,6 +527,7 @@ class ClickService : AccessibilityService(), Env {
     }
 
     private fun screenshot(): Bitmap {
+        marks.hideForShot()
         val wait = shotIntervalMs - (System.currentTimeMillis() - lastShotAt)
         if (wait > 0) Thread.sleep(wait)
         lastShotAt = System.currentTimeMillis()
