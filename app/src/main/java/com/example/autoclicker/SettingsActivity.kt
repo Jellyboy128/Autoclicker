@@ -175,6 +175,17 @@ class SettingsActivity : Activity() {
             themeRow.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
         content.addView(themeRow)
+
+        content.addView(label("Показ касаний", 16f))
+        val touchSwitch = Switch(this)
+        touchSwitch.text = "Показывать, куда нажимает скрипт"
+        touchSwitch.setTextColor(dark)
+        touchSwitch.isChecked = TouchPrefs.enabled(this)
+        touchSwitch.setOnCheckedChangeListener { _, v -> TouchPrefs.set(this, v) }
+        content.addView(touchSwitch)
+        content.addView(
+            note("На экране появляется белый кружок в месте нажатия, а при свайпе кружок скользит по пути. Удобно для отладки. Кружки прячутся на время проверки цвета. Когда скрипт работает без присмотра, лучше выключить: функция немного нагружает телефон.")
+        )
     }
 
     // ---- вкладка «Редактор» ----
