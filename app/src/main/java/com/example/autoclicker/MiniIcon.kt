@@ -18,37 +18,48 @@ class MiniIcon(ctx: Context, private val kind: Int) : View(ctx) {
     private val path = Path()
 
     override fun onDraw(c: Canvas) {
-        val s = width / 36f
+        val u = width / 28f
         val cx = width / 2f
         val cy = height / 2f
+        val bg = Color.parseColor("#81D4FA")
+        val ink = Color.parseColor("#01579B")
+
         paint.style = Paint.Style.FILL
-        paint.color = Color.parseColor("#81D4FA")
-        c.drawRect(s, s, width - s, height - s, paint)
-        paint.color = Color.parseColor("#01579B")
+        paint.color = bg
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+
+        paint.strokeWidth = 1.5f * u
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeJoin = Paint.Join.ROUND
+
         if (kind == COPY) {
+            // задняя страница
+            rect.set(cx - 6f * u, cy - 7f * u, cx + 2f * u, cy + 3f * u)
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2f * s
-            rect.set(cx - 8f * s, cy - 9f * s, cx + 3f * s, cy + 4f * s)
-            c.drawRoundRect(rect, 2f * s, 2f * s, paint)
+            paint.color = ink
+            c.drawRoundRect(rect, 1.5f * u, 1.5f * u, paint)
+            // передняя страница: сначала заливка цветом кнопки, чтобы закрыть линии под ней
+            rect.set(cx - 2f * u, cy - 3f * u, cx + 6f * u, cy + 7f * u)
             paint.style = Paint.Style.FILL
-            rect.set(cx - 3f * s, cy - 4f * s, cx + 8f * s, cy + 9f * s)
-            c.drawRoundRect(rect, 2f * s, 2f * s, paint)
+            paint.color = bg
+            c.drawRoundRect(rect, 1.5f * u, 1.5f * u, paint)
+            paint.style = Paint.Style.STROKE
+            paint.color = ink
+            c.drawRoundRect(rect, 1.5f * u, 1.5f * u, paint)
         } else {
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2.5f * s
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeJoin = Paint.Join.ROUND
-            c.drawLine(cx, cy - 9f * s, cx, cy + 3f * s, paint)
+            paint.color = ink
+            c.drawLine(cx, cy - 7f * u, cx, cy + 2f * u, paint)
             path.reset()
-            path.moveTo(cx - 6f * s, cy - 3f * s)
-            path.lineTo(cx, cy + 3f * s)
-            path.lineTo(cx + 6f * s, cy - 3f * s)
+            path.moveTo(cx - 4f * u, cy - 2f * u)
+            path.lineTo(cx, cy + 2.5f * u)
+            path.lineTo(cx + 4f * u, cy - 2f * u)
             c.drawPath(path, paint)
             path.reset()
-            path.moveTo(cx - 8f * s, cy + 6f * s)
-            path.lineTo(cx - 8f * s, cy + 9f * s)
-            path.lineTo(cx + 8f * s, cy + 9f * s)
-            path.lineTo(cx + 8f * s, cy + 6f * s)
+            path.moveTo(cx - 6f * u, cy + 4f * u)
+            path.lineTo(cx - 6f * u, cy + 7f * u)
+            path.lineTo(cx + 6f * u, cy + 7f * u)
+            path.lineTo(cx + 6f * u, cy + 4f * u)
             c.drawPath(path, paint)
         }
     }
