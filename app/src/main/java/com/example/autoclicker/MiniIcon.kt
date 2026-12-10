@@ -23,7 +23,7 @@ class MiniIcon(ctx: Context, private val kind: Int) : View(ctx) {
         val cy = height / 2f
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#81D4FA")
-        c.drawCircle(cx, cy, width / 2f - s, paint)
+        c.drawRect(s, s, width - s, height - s, paint)
         paint.color = Color.parseColor("#01579B")
         if (kind == COPY) {
             paint.style = Paint.Style.STROKE
