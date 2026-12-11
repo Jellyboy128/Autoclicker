@@ -13,6 +13,7 @@ interface Env {
     fun findAll(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Array<IntArray?>
     fun log(msg: String)
     fun setShotRate(perSec: Int)
+    fun snap()
 }
 
 class Pt(val x: Int, val y: Int)
@@ -446,6 +447,7 @@ class Interpreter(private val env: Env) {
                 }
                 env.setShotRate(n(0))
             }
+            "snap" -> { need(0); env.snap() }
             "stop" -> throw StopSignal()
             "break" -> throw (if (loopDepth > 0) BreakSignal() else StopSignal())
             else -> throw ScriptError(c.line, "Неизвестная команда: ${c.name}")
