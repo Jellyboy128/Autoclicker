@@ -44,6 +44,7 @@ object SuggestBar {
         Item("point", "point()", 1),
         Item("color", "color()", 1),
         Item("set", "set()", 1),
+        Item("snap", "snap()", 0),
         Item("fps", "fps()", 1),
         Item("log", "log()", 1),
         Item("wait", "wait()", 1),
