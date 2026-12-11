@@ -443,6 +443,7 @@ class ClickService : AccessibilityService(), Env {
     }
 
     override fun sleep(ms: Long) {
+        snapBmp = null
         if (ms > 0) Thread.sleep(ms)
     }
 
@@ -455,7 +456,7 @@ class ClickService : AccessibilityService(), Env {
     }
 
     override fun pixel(x: Int, y: Int): String {
-        val b = screenshot()
+        val b = frame()
         if (x < 0 || y < 0 || x >= b.width || y >= b.height) {
             throw ScriptError(0, "pixel($x, $y): точка вне экрана ${b.width}x${b.height}")
         }
@@ -464,7 +465,7 @@ class ClickService : AccessibilityService(), Env {
 
     override fun find(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray? {
         val targets = colors.map { Color.parseColor(it) }
-        val b = screenshot()
+        val b = frame()
         val l = maxOf(0, minOf(x1, x2))
         val t = maxOf(0, minOf(y1, y2))
         val r = minOf(b.width - 1, maxOf(x1, x2))
@@ -494,7 +495,7 @@ class ClickService : AccessibilityService(), Env {
     override fun findAll(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Array<IntArray?> {
         val targets = colors.map { Color.parseColor(it) }
         val res = arrayOfNulls<IntArray>(targets.size)
-        val b = screenshot()
+        val b = frame()
         val l = maxOf(0, minOf(x1, x2))
         val t = maxOf(0, minOf(y1, y2))
         val r = minOf(b.width - 1, maxOf(x1, x2))
@@ -526,6 +527,16 @@ class ClickService : AccessibilityService(), Env {
         return res
     }
 
+    @Volatile
+    private var snapBmp: Bitmap? = null
+
+    override fun snap() {
+        snapBmp = null
+        snapBmp = screenshot()
+    }
+
+    private fun frame(): Bitmap = snapBmp ?: screenshot()
+
     private fun screenshot(): Bitmap {
         marks.hideForShot()
         val wait = shotIntervalMs - (System.currentTimeMillis() - lastShotAt)
@@ -552,6 +563,7 @@ class ClickService : AccessibilityService(), Env {
     }
 
     private fun gesture(path: Path, durationMs: Long) {
+        snapBmp = null
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs.coerceAtLeast(1))
         val g = GestureDescription.Builder().addStroke(stroke).build()
         val latch = CountDownLatch(1)
