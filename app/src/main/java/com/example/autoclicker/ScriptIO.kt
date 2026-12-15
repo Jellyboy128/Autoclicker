@@ -51,6 +51,70 @@ object ScriptIO {
             .show()
     }
 
+    const val REQ_OPEN = 4711
+
+    private fun normalize(t: String): String =
+        t.replace("\r\n", "\n").replace('\r', '\n').removePrefix("\uFEFF")
+
+    fun insertAtCursor(edit: EditText, text: String) {
+        val e = edit.text
+        val a = edit.selectionStart
+        val b = edit.selectionEnd
+        if (a < 0 || b < 0) {
+            e.append(text)
+        } else {
+            e.replace(minOf(a, b), maxOf(a, b), text)
+        }
+    }
+
+    fun importMenu(act: Activity, edit: EditText) {
+        AlertDialog.Builder(act)
+            .setTitle("Вставить скрипт")
+            .setItems(arrayOf("Из буфера обмена", "Из файла…")) { _, which ->
+                if (which == 0) pasteClipboard(act, edit) else pickFile(act)
+            }
+            .show()
+    }
+
+    private fun pasteClipboard(act: Activity, edit: EditText) {
+        val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = cm.primaryClip
+        val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(act).toString() else ""
+        if (text.isEmpty()) {
+            Toast.makeText(act, "Буфер обмена пуст", Toast.LENGTH_SHORT).show()
+            return
+        }
+        insertAtCursor(edit, normalize(text))
+        Toast.makeText(act, "Вставлено строк: ${text.count { it == '\n' } + 1}", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun pickFile(act: Activity) {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "*/*"
+        act.startActivityForResult(i, REQ_OPEN)
+    }
+
+    fun handleResult(act: Activity, edit: EditText, requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != REQ_OPEN || resultCode != Activity.RESULT_OK) return
+        val uri = data?.data ?: return
+        val text = try {
+            act.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        } catch (e: Exception) {
+            null
+        }
+        if (text == null) {
+            Toast.makeText(act, "Не удалось прочитать файл", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (text.length > 2000000) {
+            Toast.makeText(act, "Файл слишком большой", Toast.LENGTH_LONG).show()
+            return
+        }
+        insertAtCursor(edit, normalize(text))
+        Toast.makeText(act, "Вставлено из файла", Toast.LENGTH_SHORT).show()
+    }
+
     private fun cleanName(raw: String): String {
         val n = raw.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_").trim('.', ' ')
         return if (n.isEmpty()) "script" else n
