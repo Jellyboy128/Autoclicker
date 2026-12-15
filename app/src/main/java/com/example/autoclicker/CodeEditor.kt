@@ -338,21 +338,28 @@ class CodeEditor(private val ctx: Context) {
         edit.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> gutter.refresh() }
     }
 
+    private var savedSel = 0
+
     private fun collapsedPx(): Int {
         val n = minOf(maxOf(edit.lineCount, 1), peekLines)
-        return edit.lineHeight * n + edit.paddingTop + edit.paddingBottom
+        val bottom = if (edit.lineCount <= peekLines) edit.paddingBottom else 0
+        return edit.lineHeight * n + edit.paddingTop + bottom
     }
 
     fun setCollapsed(c: Boolean) {
+        val was = collapsed
         collapsed = c
         strip.up = !c
         strip.invalidate()
         if (c) {
+            if (!was) savedSel = maxOf(edit.selectionStart, 0)
             edit.clearFocus()
             edit.isFocusable = false
             edit.isFocusableInTouchMode = false
             val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.hideSoftInputFromWindow(edit.windowToken, 0)
+            edit.setSelection(0)
+            edit.scrollTo(0, 0)
             rowLp.height = collapsedPx()
             dots.visibility = if (edit.lineCount > peekLines) View.VISIBLE else View.GONE
         } else {
@@ -360,6 +367,7 @@ class CodeEditor(private val ctx: Context) {
             edit.isFocusableInTouchMode = true
             rowLp.height = LinearLayout.LayoutParams.WRAP_CONTENT
             dots.visibility = View.GONE
+            if (was) edit.setSelection(savedSel.coerceIn(0, edit.text.length))
         }
         rowRef.layoutParams = rowLp
     }
