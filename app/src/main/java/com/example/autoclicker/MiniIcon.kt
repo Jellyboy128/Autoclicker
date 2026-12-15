@@ -11,6 +11,7 @@ class MiniIcon(ctx: Context, private val kind: Int) : View(ctx) {
     companion object {
         const val COPY = 0
         const val SAVE = 1
+        const val LOAD = 2
     }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -46,6 +47,21 @@ class MiniIcon(ctx: Context, private val kind: Int) : View(ctx) {
             paint.style = Paint.Style.STROKE
             paint.color = ink
             c.drawRoundRect(rect, 1.5f * u, 1.5f * u, paint)
+        } else if (kind == LOAD) {
+            paint.style = Paint.Style.STROKE
+            paint.color = ink
+            c.drawLine(cx, cy + 2f * u, cx, cy - 6f * u, paint)
+            path.reset()
+            path.moveTo(cx - 4f * u, cy - 2f * u)
+            path.lineTo(cx, cy - 6.5f * u)
+            path.lineTo(cx + 4f * u, cy - 2f * u)
+            c.drawPath(path, paint)
+            path.reset()
+            path.moveTo(cx - 6f * u, cy + 4f * u)
+            path.lineTo(cx - 6f * u, cy + 7f * u)
+            path.lineTo(cx + 6f * u, cy + 7f * u)
+            path.lineTo(cx + 6f * u, cy + 4f * u)
+            c.drawPath(path, paint)
         } else {
             paint.style = Paint.Style.STROKE
             paint.color = ink
