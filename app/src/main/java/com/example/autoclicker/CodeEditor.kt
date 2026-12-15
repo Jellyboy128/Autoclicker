@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.Spanned
@@ -52,7 +54,7 @@ object Highlighter {
         if (b > a) e.setSpan(ForegroundColorSpan(col), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 
-        private fun swatch(e: Editable, a: Int, b: Int, rgb: Int, mode: Int) {
+    private fun swatch(e: Editable, a: Int, b: Int, rgb: Int, mode: Int) {
         if (b <= a) return
         val lum = (0.299 * Color.red(rgb) + 0.587 * Color.green(rgb) + 0.114 * Color.blue(rgb)) / 255.0
         if (mode == 0) {
@@ -76,21 +78,6 @@ object Highlighter {
         }
     }
 
-    private fun swatchOld(e: Editable, a: Int, b: Int, rgb: Int, mode: Int) {
-        if (b <= a) return
-        val lum = (0.299 * Color.red(rgb) + 0.587 * Color.green(rgb) + 0.114 * Color.blue(rgb)) / 255.0
-        if (mode == 0) {
-            val fg = if (lum > 0.55) Color.BLACK else Color.WHITE
-            e.setSpan(BackgroundColorSpan(rgb), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            e.setSpan(ForegroundColorSpan(fg), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        } else {
-            if (lum > 0.8) {
-                e.setSpan(BackgroundColorSpan(Color.parseColor("#455A64")), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            e.setSpan(ForegroundColorSpan(rgb), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-    }
-
     private fun parseHex(str: String): Int? {
         if (str.length != 7 || str[0] != '#') return null
         return try {
@@ -100,22 +87,73 @@ object Highlighter {
         }
     }
 
-    fun apply(e: Editable, mode: Int) {
-        for (sp in e.getSpans(0, e.length, ForegroundColorSpan::class.java)) e.removeSpan(sp)
-        for (sp in e.getSpans(0, e.length, BackgroundColorSpan::class.java)) e.removeSpan(sp)
-        for (sp in e.getSpans(0, e.length, StyleSpan::class.java)) e.removeSpan(sp)
-        val s = e.toString()
-
+    // имена цветов, заданные через color(имя, "#RRGGBB")
+    fun defsOf(s: String, mode: Int): Map<String, Int> {
         val defs = HashMap<String, Int>()
-        if (mode != 2) {
-            for (m in defRegex.findAll(s)) {
-                val rgb = parseHex(m.groupValues[2])
-                if (rgb != null) defs[m.groupValues[1].lowercase()] = rgb
-            }
+        if (mode == 2) return defs
+        for (m in defRegex.findAll(s)) {
+            val rgb = parseHex(m.groupValues[2])
+            if (rgb != null) defs[m.groupValues[1].lowercase()] = rgb
         }
+        return defs
+    }
 
-        var i = 0
-        while (i < s.length) {
+    fun clear(e: Editable, a: Int, b: Int) {
+        for (sp in e.getSpans(a, b, ForegroundColorSpan::class.java)) e.removeSpan(sp)
+        for (sp in e.getSpans(a, b, BackgroundColorSpan::class.java)) e.removeSpan(sp)
+        for (sp in e.getSpans(a, b, StyleSpan::class.java)) e.removeSpan(sp)
+    }
+
+    private fun lineStart(s: String, i: Int): Int = if (i <= 0) 0 else s.lastIndexOf('\n', i - 1) + 1
+
+    private fun lineEnd(s: String, i: Int): Int {
+        if (i >= s.length) return s.length
+        val k = s.indexOf('\n', i)
+        return if (k < 0) s.length else k + 1
+    }
+
+    private fun extent(e: Editable, a: Int, b: Int): IntArray {
+        var lo = a
+        var hi = b
+        for (sp in e.getSpans(a, b, ForegroundColorSpan::class.java)) {
+            lo = minOf(lo, e.getSpanStart(sp))
+            hi = maxOf(hi, e.getSpanEnd(sp))
+        }
+        for (sp in e.getSpans(a, b, BackgroundColorSpan::class.java)) {
+            lo = minOf(lo, e.getSpanStart(sp))
+            hi = maxOf(hi, e.getSpanEnd(sp))
+        }
+        for (sp in e.getSpans(a, b, StyleSpan::class.java)) {
+            lo = minOf(lo, e.getSpanStart(sp))
+            hi = maxOf(hi, e.getSpanEnd(sp))
+        }
+        return intArrayOf(lo, hi)
+    }
+
+    // полная раскраска сразу (для небольших текстов, например пример в настройках)
+    fun apply(e: Editable, mode: Int) {
+        clear(e, 0, e.length)
+        val s = e.toString()
+        scanRange(e, s, mode, defsOf(s, mode), 0, s.length)
+    }
+
+    // перекрашивает только строки, затронутые правкой [from, to)
+    fun applyAround(e: Editable, s: String, mode: Int, defs: Map<String, Int>, from: Int, to: Int) {
+        var a = lineStart(s, from.coerceIn(0, s.length))
+        var b = lineEnd(s, to.coerceIn(0, s.length))
+        for (round in 0..1) {
+            val ext = extent(e, a, b)
+            a = lineStart(s, ext[0].coerceIn(0, s.length))
+            b = lineEnd(s, ext[1].coerceIn(0, s.length))
+        }
+        clear(e, a, b)
+        scanRange(e, s, mode, defs, a, b)
+    }
+
+    // красит символы [from, to); границы должны совпадать с границами строк
+    fun scanRange(e: Editable, s: String, mode: Int, defs: Map<String, Int>, from: Int, to: Int) {
+        var i = from
+        while (i < to) {
             val c = s[i]
             if (c == '/' && i + 1 < s.length && s[i + 1] == '/') {
                 var j = i
@@ -203,6 +241,14 @@ class CodeEditor(private val ctx: Context) {
     val edit = EditText(ctx)
     val view: View
 
+    private val ui = Handler(Looper.getMainLooper())
+    private val chunkTask = Runnable { step() }
+    private var chunking = false
+    private var chunkPos = 0
+    private var defsNow: Map<String, Int> = emptyMap()
+    private var chStart = 0
+    private var chCount = 0
+
     init {
         val d = ctx.resources.displayMetrics.density
 
@@ -249,9 +295,14 @@ class CodeEditor(private val ctx: Context) {
 
         edit.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                chStart = st
+                chCount = c
+            }
+
             override fun afterTextChanged(e: Editable?) {
-                if (e != null) Highlighter.apply(e, HlPrefs.get(ctx))
+                if (e != null) onEdited(e)
                 gutter.refresh()
             }
         })
@@ -259,6 +310,51 @@ class CodeEditor(private val ctx: Context) {
     }
 
     fun rehighlight() {
-        Highlighter.apply(edit.text, HlPrefs.get(ctx))
+        startFull(edit.text)
+    }
+
+    private fun onEdited(e: Editable) {
+        if (chunking) {
+            // идёт раскраска порциями: начинаем заново, чтобы ни одна строка не осталась без цвета
+            startFull(e)
+            return
+        }
+        val mode = HlPrefs.get(ctx)
+        val s = e.toString()
+        val defs = Highlighter.defsOf(s, mode)
+        if (defs != defsNow || chCount > 1500) {
+            startFull(e)
+            return
+        }
+        Highlighter.applyAround(e, s, mode, defs, chStart, chStart + chCount)
+    }
+
+    private fun startFull(e: Editable) {
+        ui.removeCallbacks(chunkTask)
+        defsNow = Highlighter.defsOf(e.toString(), HlPrefs.get(ctx))
+        chunkPos = 0
+        chunking = true
+        ui.post(chunkTask)
+    }
+
+    private fun step() {
+        val e = edit.text
+        val s = e.toString()
+        if (chunkPos >= s.length) {
+            chunking = false
+            return
+        }
+        val mode = HlPrefs.get(ctx)
+        var end = chunkPos
+        var lines = 0
+        while (end < s.length && lines < 60) {
+            val k = s.indexOf('\n', end)
+            end = if (k < 0) s.length else k + 1
+            lines++
+        }
+        Highlighter.clear(e, chunkPos, end)
+        Highlighter.scanRange(e, s, mode, defsNow, chunkPos, end)
+        chunkPos = end
+        if (chunkPos < s.length) ui.post(chunkTask) else chunking = false
     }
 }
