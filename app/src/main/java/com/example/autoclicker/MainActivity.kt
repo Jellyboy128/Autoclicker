@@ -148,6 +148,11 @@ repeat(forever) {
         iconLp2.setMargins(dp(3), dp(6), 0, dp(4))
         scriptHeader.addView(copyIcon, iconLp1)
         scriptHeader.addView(saveIcon, iconLp2)
+        val loadIcon = MiniIcon(this, MiniIcon.LOAD)
+        loadIcon.setOnClickListener { ScriptIO.importMenu(this, scriptEdit) }
+        val iconLp3 = LinearLayout.LayoutParams(dp(28), dp(28))
+        iconLp3.setMargins(dp(3), dp(6), 0, dp(4))
+        scriptHeader.addView(loadIcon, iconLp3)
         root.addView(scriptHeader)
         editor = CodeEditor(this)
         scriptEdit = editor.edit
@@ -196,6 +201,11 @@ repeat(forever) {
 
         setContentView(SuggestBar.attach(this, scroll, scriptEdit))
         refresh(null)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        ScriptIO.handleResult(this, scriptEdit, requestCode, resultCode, data)
     }
 
     override fun onResume() {
