@@ -250,7 +250,7 @@ class CodeEditor(private val ctx: Context) {
     private var defsNow: Map<String, Int> = emptyMap()
     private var chStart = 0
     private var chCount = 0
-    private val peekLines = 3
+    private val peekLines = 10
     private var collapsed = false
     private lateinit var rowRef: LinearLayout
     private val rowBox = LinearLayout(ctx)
