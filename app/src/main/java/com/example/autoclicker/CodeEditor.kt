@@ -18,7 +18,9 @@ import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.HorizontalScrollView
+import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
+import android.widget.TextView
 
 // 0 = яркая заливка, 1 = цвет текста, 2 = стандарт
 object HlPrefs {
@@ -248,6 +250,16 @@ class CodeEditor(private val ctx: Context) {
     private var defsNow: Map<String, Int> = emptyMap()
     private var chStart = 0
     private var chCount = 0
+    private val peekLines = 3
+    private var collapsed = false
+    private lateinit var rowRef: LinearLayout
+    private val rowBox = LinearLayout(ctx)
+    private val rowLp = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    )
+    private val dots = TextView(ctx)
+    private val strip = ChevronStrip(ctx)
 
     init {
         val d = ctx.resources.displayMetrics.density
@@ -291,7 +303,23 @@ class CodeEditor(private val ctx: Context) {
             hsv,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
-        view = row
+        rowRef = row
+        rowBox.orientation = LinearLayout.VERTICAL
+        rowBox.addView(row, rowLp)
+        dots.text = "..."
+        dots.typeface = Typeface.MONOSPACE
+        dots.textSize = 16f
+        dots.setTextColor(Color.parseColor("#78909C"))
+        dots.setBackgroundColor(Color.WHITE)
+        dots.setPadding((52 * d).toInt(), 0, 0, 0)
+        dots.visibility = View.GONE
+        rowBox.addView(dots)
+        strip.setOnClickListener { setCollapsed(!collapsed) }
+        rowBox.addView(
+            strip,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (22 * d).toInt())
+        )
+        view = rowBox
 
         edit.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
@@ -304,9 +332,36 @@ class CodeEditor(private val ctx: Context) {
             override fun afterTextChanged(e: Editable?) {
                 if (e != null) onEdited(e)
                 gutter.refresh()
+                if (collapsed) edit.post { setCollapsed(true) }
             }
         })
         edit.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> gutter.refresh() }
+    }
+
+    private fun collapsedPx(): Int {
+        val n = minOf(maxOf(edit.lineCount, 1), peekLines)
+        return edit.lineHeight * n + edit.paddingTop + edit.paddingBottom
+    }
+
+    fun setCollapsed(c: Boolean) {
+        collapsed = c
+        strip.up = !c
+        strip.invalidate()
+        if (c) {
+            edit.clearFocus()
+            edit.isFocusable = false
+            edit.isFocusableInTouchMode = false
+            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.hideSoftInputFromWindow(edit.windowToken, 0)
+            rowLp.height = collapsedPx()
+            dots.visibility = if (edit.lineCount > peekLines) View.VISIBLE else View.GONE
+        } else {
+            edit.isFocusable = true
+            edit.isFocusableInTouchMode = true
+            rowLp.height = LinearLayout.LayoutParams.WRAP_CONTENT
+            dots.visibility = View.GONE
+        }
+        rowRef.layoutParams = rowLp
     }
 
     fun rehighlight() {
