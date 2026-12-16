@@ -310,12 +310,17 @@ class CodeEditor(private val ctx: Context) {
         rowBox.addView(row, rowLp)
         dots.text = "..."
         dots.typeface = Typeface.MONOSPACE
-        dots.textSize = 16f
+        dots.textSize = 13f
+        dots.includeFontPadding = false
+        dots.gravity = Gravity.CENTER_VERTICAL
         dots.setTextColor(Color.parseColor("#78909C"))
         dots.setBackgroundColor(Color.WHITE)
         dots.setPadding((52 * d).toInt(), 0, 0, 0)
         dots.visibility = View.GONE
-        rowBox.addView(dots)
+        rowBox.addView(
+            dots,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (16 * d).toInt())
+        )
         strip.setOnClickListener { setCollapsed(!collapsed) }
         rowBox.addView(
             strip,
@@ -344,8 +349,9 @@ class CodeEditor(private val ctx: Context) {
 
     private fun collapsedPx(): Int {
         val n = minOf(maxOf(edit.lineCount, 1), peekLines)
-        val bottom = edit.paddingBottom + (2 * ctx.resources.displayMetrics.density).toInt()
-        return edit.lineHeight * n + edit.paddingTop + bottom
+        val lay = edit.layout
+        val body = if (lay != null) lay.getLineBottom(n - 1) else edit.lineHeight * n
+        return body + edit.paddingTop + 2
     }
 
     fun setCollapsed(c: Boolean) {
@@ -362,11 +368,16 @@ class CodeEditor(private val ctx: Context) {
             imm.hideSoftInputFromWindow(edit.windowToken, 0)
             edit.setSelection(0)
             edit.scrollTo(0, 0)
+            edit.setPadding(edit.paddingLeft, edit.paddingTop, edit.paddingRight, 0)
             rowLp.height = collapsedPx()
             dots.visibility = if (edit.lineCount > peekLines) View.VISIBLE else View.GONE
         } else {
             edit.isFocusable = true
             edit.isFocusableInTouchMode = true
+            edit.setPadding(
+                edit.paddingLeft, edit.paddingTop, edit.paddingRight,
+                (10 * ctx.resources.displayMetrics.density).toInt()
+            )
             rowLp.height = LinearLayout.LayoutParams.WRAP_CONTENT
             dots.visibility = View.GONE
             if (was) edit.setSelection(savedSel.coerceIn(0, edit.text.length))
