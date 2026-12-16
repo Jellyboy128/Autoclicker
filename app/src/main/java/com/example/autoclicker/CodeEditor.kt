@@ -234,7 +234,9 @@ private class Gutter(ctx: Context, private val ed: EditText) : View(ctx) {
         paint.textAlign = Paint.Align.RIGHT
         val x = width - 4 * d
         for (i in 0 until lay.lineCount) {
-            c.drawText((i + 1).toString(), x, ed.getLineBounds(i, null).toFloat(), paint)
+            val y = ed.getLineBounds(i, null).toFloat()
+            if (y > height - ed.paddingBottom) break
+            c.drawText((i + 1).toString(), x, y, paint)
         }
     }
 }
@@ -342,7 +344,7 @@ class CodeEditor(private val ctx: Context) {
 
     private fun collapsedPx(): Int {
         val n = minOf(maxOf(edit.lineCount, 1), peekLines)
-        val bottom = if (edit.lineCount <= peekLines) edit.paddingBottom else 0
+        val bottom = edit.paddingBottom + (2 * ctx.resources.displayMetrics.density).toInt()
         return edit.lineHeight * n + edit.paddingTop + bottom
     }
 
