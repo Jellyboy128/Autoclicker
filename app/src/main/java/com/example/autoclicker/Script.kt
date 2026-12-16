@@ -65,7 +65,13 @@ class Lexer(private val s: String) {
                         out.add(Tok(T.SYM, c.toString(), line))
                         i++
                     } else {
-                        throw ScriptError(line, "Неизвестный символ «$c»")
+                        val hint = when (c) {
+                            '=' -> "Одиночный «=» не используется. Для сравнения пишите «==»"
+                            '&' -> "Одиночный «&» не используется. «И» пишется как «&&»"
+                            '|' -> "Одиночный «|» не используется. «Или» пишется как «||»"
+                            else -> "Неизвестный символ «$c»"
+                        }
+                        throw ScriptError(line, hint)
                     }
                 }
             }
@@ -106,8 +112,70 @@ class Parser(private val toks: List<Tok>) {
     private fun isSym(s: String) = peek().type == T.SYM && peek().text == s
     private fun isWord(w: String) = peek().type == T.IDENT && peek().text.lowercase() == w
     private fun expectSym(s: String) {
-        if (!isSym(s)) throw ScriptError(peek().line, "Ожидалось «$s»")
+        if (!isSym(s)) throw ScriptError(peek().line, missing(s, peek()))
         next()
+    }
+
+    private var inArgs = 0
+
+    private val knownCommands = setOf("click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "stop", "break")
+    private val knownFuncs = setOf("pixel", "findcolor", "random")
+    private val allNames = listOf(
+        "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "stop", "break",
+        "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "random"
+    )
+
+    private fun show(t: Tok): String = if (t.type == T.EOF) "конец скрипта" else "«${t.text}»"
+
+    private fun missing(s: String, t: Tok): String {
+        val open = t.type == T.EOF || (t.type == T.SYM && (t.text == "{" || t.text == "}" || t.text == ";"))
+        val word = t.type == T.NUM || t.type == T.STR || t.type == T.IDENT
+        if (s == ")") {
+            if (open) return "Не хватает закрывающей «)»"
+            if (word && inArgs > 0) return "Пропущена запятая «,» между аргументами (перед ${show(t)})"
+            if (word) return "Пропущен оператор («&&», «||», «==» и т. п.) перед ${show(t)}"
+            return "Ожидалась «)», найдено ${show(t)}"
+        }
+        return "Ожидалась «$s», найдено ${show(t)}"
+    }
+
+    private fun strayMsg(t: Tok): String = when {
+        t.type == T.SYM && t.text == ")" -> "Лишняя закрывающая «)»"
+        t.type == T.SYM && t.text == "}" -> "Лишняя «}»: у неё нет парной «{»"
+        t.type == T.SYM && t.text == "{" -> "Неожиданная «{»: блок должен идти после if, while, repeat или else"
+        t.type == T.SYM && t.text == "," -> "Лишняя запятая «,»"
+        t.type == T.SYM && t.text == ";" -> "Лишняя «;»"
+        t.type == T.NUM || t.type == T.STR ->
+            "Здесь ожидалась команда, а найдено ${show(t)}. Возможно, лишний аргумент или пропущена «)» выше"
+        else -> "Неожиданно: ${show(t)}"
+    }
+
+    private fun lev(a: String, b: String): Int {
+        val d = Array(a.length + 1) { IntArray(b.length + 1) }
+        for (i in 0..a.length) d[i][0] = i
+        for (j in 0..b.length) d[0][j] = j
+        for (i in 1..a.length) {
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                d[i][j] = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            }
+        }
+        return d[a.length][b.length]
+    }
+
+    private fun unknownName(kind: String, word: String): String {
+        val w = word.lowercase()
+        var best: String? = null
+        var bd = 3
+        for (n in allNames) {
+            val dd = lev(w, n.lowercase())
+            if (dd < bd) {
+                bd = dd
+                best = n
+            }
+        }
+        val tip = if (best != null && bd <= maxOf(1, w.length / 3)) " Возможно, вы имели в виду «$best»?" else ""
+        return "Неизвестная $kind «$word».$tip"
     }
 
     fun parseProgram(): List<Stmt> {
@@ -121,11 +189,18 @@ class Parser(private val toks: List<Tok>) {
     }
 
     private fun parseBlock(): List<Stmt> {
-        expectSym("{")
+        if (!isSym("{")) {
+            val bad = peek()
+            if (bad.type == T.SYM && bad.text == ")") throw ScriptError(bad.line, "Лишняя закрывающая «)»")
+            throw ScriptError(bad.line, "Ожидалась «{» (начало блока), найдено ${show(bad)}")
+        }
+        val openLine = next().line
         depth++
         val out = ArrayList<Stmt>()
         while (!isSym("}")) {
-            if (peek().type == T.EOF) throw ScriptError(peek().line, "Не закрыта «{»")
+            if (peek().type == T.EOF) {
+                throw ScriptError(openLine, "Не закрыта «{» из этой строки: до конца скрипта нет парной «}»")
+            }
             out.add(parseStmt())
         }
         expectSym("}")
@@ -135,6 +210,7 @@ class Parser(private val toks: List<Tok>) {
 
     private fun parseArgs(): List<Expr> {
         val args = ArrayList<Expr>()
+        inArgs++
         if (!isSym(")")) {
             args.add(parseExpr())
             while (isSym(",")) {
@@ -143,13 +219,14 @@ class Parser(private val toks: List<Tok>) {
             }
         }
         expectSym(")")
+        inArgs--
         return args
     }
 
     private fun parseStmt(): Stmt {
         val t = next()
         if (t.type == T.EOF) throw ScriptError(t.line, "Неожиданный конец скрипта")
-        if (t.type != T.IDENT) throw ScriptError(t.line, "Неожиданно: «${t.text}»")
+        if (t.type != T.IDENT) throw ScriptError(t.line, strayMsg(t))
         return when (t.text.lowercase()) {
             "repeat" -> {
                 expectSym("(")
@@ -219,7 +296,16 @@ class Parser(private val toks: List<Tok>) {
                 ColorDef(t.line, cn.text.lowercase(), cv)
             }
             else -> {
-                expectSym("(")
+                val cmd = t.text.lowercase()
+                if (cmd == "else") {
+                    throw ScriptError(t.line, "«else» без «if». Он должен стоять сразу после закрывающей «}» блока if")
+                }
+                if (cmd in knownFuncs) {
+                    throw ScriptError(t.line, "«${t.text}» это функция, а не команда: она возвращает значение. Используйте её в условии, в set(...) или в log(...)")
+                }
+                if (cmd !in knownCommands) throw ScriptError(t.line, unknownName("команда", t.text))
+                if (!isSym("(")) throw ScriptError(t.line, "После «${t.text}» нужна «(»")
+                next()
                 val args = parseArgs()
                 if (isSym(";")) next()
                 val name = t.text.lowercase()
@@ -296,6 +382,7 @@ class Parser(private val toks: List<Tok>) {
             T.NUM -> Num(t.line, t.text.toIntOrNull() ?: throw ScriptError(t.line, "Слишком большое число"))
             T.STR -> Str(t.line, t.text)
             T.IDENT -> if (isSym("(")) {
+                if (t.text.lowercase() !in knownFuncs) throw ScriptError(t.line, unknownName("функция", t.text))
                 next()
                 Func(t.line, t.text.lowercase(), parseArgs())
             } else {
@@ -306,7 +393,11 @@ class Parser(private val toks: List<Tok>) {
                 expectSym(")")
                 e
             } else {
-                throw ScriptError(t.line, "Неожиданно: «${t.text}»")
+                throw ScriptError(
+                    t.line,
+                    if (t.text == ")") "Здесь нужно значение, а найдено «)»: возможно, пустые скобки или лишняя запятая"
+                    else "Здесь нужно значение (число, имя или функция), а найдено «${t.text}»"
+                )
             }
             T.EOF -> throw ScriptError(t.line, "Неожиданный конец скрипта")
         }
