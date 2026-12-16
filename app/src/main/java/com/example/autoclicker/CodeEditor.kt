@@ -368,9 +368,11 @@ class CodeEditor(private val ctx: Context) {
             imm.hideSoftInputFromWindow(edit.windowToken, 0)
             edit.setSelection(0)
             edit.scrollTo(0, 0)
+            val px = collapsedPx()
+            val more = edit.lineCount > peekLines
             edit.setPadding(edit.paddingLeft, edit.paddingTop, edit.paddingRight, 0)
-            rowLp.height = collapsedPx()
-            dots.visibility = if (edit.lineCount > peekLines) View.VISIBLE else View.GONE
+            rowLp.height = px
+            dots.visibility = if (more) View.VISIBLE else View.GONE
         } else {
             edit.isFocusable = true
             edit.isFocusableInTouchMode = true
