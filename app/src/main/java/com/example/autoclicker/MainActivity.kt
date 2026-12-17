@@ -116,6 +116,7 @@ repeat(forever) {
                     } else {
                         nameEdit.setText(n)
                         scriptEdit.setText(Store.load(this@MainActivity, n))
+                        Draft.clear(this@MainActivity)
                     }
                     Theme.draftText = null
                     Store.setActive(this@MainActivity, n)
@@ -199,6 +200,22 @@ repeat(forever) {
             }
         })
 
+        val draftText = Draft.text(this)
+        if (draftText != null && Theme.draftText == null) {
+            val draftName = Draft.name(this)
+            val savedText = if (draftName.isNotEmpty()) Store.load(this, draftName) else ""
+            if (draftText != savedText && draftText.isNotBlank()) {
+                if (Store.names(this).isEmpty()) {
+                    nameEdit.setText(draftName)
+                    scriptEdit.setText(draftText)
+                } else {
+                    Theme.draftText = draftText
+                    Theme.draftName = draftName
+                    Theme.draftAt = System.currentTimeMillis()
+                }
+                Toast.makeText(this, "Восстановлен несохранённый скрипт", Toast.LENGTH_SHORT).show()
+            }
+        }
         setContentView(SuggestBar.attach(this, scroll, scriptEdit))
         refresh(null)
     }
@@ -226,8 +243,22 @@ repeat(forever) {
         if (key == "log") showLog()
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) Draft.clear(this)
+    }
+
     override fun onPause() {
         super.onPause()
+        if (!isFinishing) {
+            val dt = scriptEdit.text.toString()
+            val dn = nameEdit.text.toString()
+            if (dt.isBlank() || dt == sample || dt == Store.load(this, dn)) {
+                Draft.clear(this)
+            } else {
+                Draft.save(this, dn, dt)
+            }
+        }
         getSharedPreferences("autoclicker", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(logListener)
     }
 
@@ -263,6 +294,7 @@ repeat(forever) {
             return
         }
         Store.save(this, n, scriptEdit.text.toString())
+        Draft.clear(this)
         Store.setActive(this, n)
         refresh(n)
         check()
@@ -272,7 +304,23 @@ repeat(forever) {
     private fun delete() {
         val n = nameEdit.text.toString().trim()
         if (n.isEmpty()) return
+        val saved = Store.names(this).contains(n)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Удалить скрипт?")
+            .setMessage(
+                if (saved) "Скрипт «$n» будет удалён безвозвратно."
+                else "Скрипт «$n» ещё не сохранён. Очистить поле?"
+            )
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Удалить") { _, _ -> doDelete() }
+            .show()
+    }
+
+    private fun doDelete() {
+        val n = nameEdit.text.toString().trim()
+        if (n.isEmpty()) return
         Store.delete(this, n)
+        Draft.clear(this)
         nameEdit.setText("")
         scriptEdit.setText("")
         refresh(null)
