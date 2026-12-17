@@ -106,13 +106,24 @@ class Parser(private val toks: List<Tok>) {
     private fun peek(): Tok = toks[p]
     private fun next(): Tok {
         val t = toks[p]
-        if (t.type != T.EOF) p++
+        if (t.type != T.EOF) {
+            p++
+            lastLine = t.line
+        }
         return t
     }
     private fun isSym(s: String) = peek().type == T.SYM && peek().text == s
     private fun isWord(w: String) = peek().type == T.IDENT && peek().text.lowercase() == w
+    private var lastLine = 1
+
     private fun expectSym(s: String) {
-        if (!isSym(s)) throw ScriptError(peek().line, missing(s, peek()))
+        if (!isSym(s)) {
+            val bad = peek()
+            if (s == ")" && bad.line > lastLine) {
+                throw ScriptError(lastLine, "Не хватает закрывающей «)» в конце этой строки")
+            }
+            throw ScriptError(bad.line, missing(s, bad))
+        }
         next()
     }
 
@@ -386,6 +397,7 @@ class Parser(private val toks: List<Tok>) {
                 next()
                 Func(t.line, t.text.lowercase(), parseArgs())
             } else {
+                if (t.text.lowercase() in knownFuncs) throw ScriptError(t.line, "После «${t.text}» нужна «(»")
                 Var(t.line, t.text.lowercase())
             }
             T.SYM -> if (t.text == "(") {
