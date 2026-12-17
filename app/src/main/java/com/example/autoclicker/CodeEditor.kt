@@ -252,7 +252,7 @@ class CodeEditor(private val ctx: Context) {
     private var defsNow: Map<String, Int> = emptyMap()
     private var chStart = 0
     private var chCount = 0
-    private val peekLines = 10
+    private val peekLines: Int get() = CollapsePrefs.get(ctx)
     private var collapsed = false
     private lateinit var rowRef: LinearLayout
     private val rowBox = LinearLayout(ctx)
@@ -389,6 +389,7 @@ class CodeEditor(private val ctx: Context) {
 
     fun rehighlight() {
         startFull(edit.text)
+        if (collapsed) edit.post { setCollapsed(true) }
     }
 
     private fun onEdited(e: Editable) {
