@@ -256,6 +256,53 @@ class SettingsActivity : Activity() {
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
         applyMode(seek.progress)
+
+        content.addView(label("Свёрнутый редактор", 16f))
+        val peekLabel = TextView(this)
+        peekLabel.setTextColor(dark)
+        peekLabel.setPadding(0, dp(2), 0, dp(4))
+        content.addView(peekLabel)
+
+        val peekSeek = SeekBar(this)
+        peekSeek.max = 9
+        peekSeek.progress = CollapsePrefs.get(this) - 1
+        peekSeek.progressTintList = ColorStateList.valueOf(dark)
+        peekSeek.thumbTintList = ColorStateList.valueOf(dark)
+        content.addView(peekSeek)
+
+        val peekEnds = LinearLayout(this)
+        peekEnds.orientation = LinearLayout.HORIZONTAL
+        val peekMin = TextView(this)
+        peekMin.text = "1"
+        peekMin.textSize = 12f
+        peekMin.setTextColor(dark)
+        peekMin.gravity = Gravity.START
+        val peekMax = TextView(this)
+        peekMax.text = "10"
+        peekMax.textSize = 12f
+        peekMax.setTextColor(dark)
+        peekMax.gravity = Gravity.END
+        peekEnds.addView(peekMin, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        peekEnds.addView(peekMax, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        content.addView(peekEnds)
+        content.addView(
+            note("Сколько строк показывать, когда скрипт свёрнут стрелкой под редактором. Если в скрипте строк меньше, он показывается целиком.")
+        )
+
+        fun showPeek(n: Int) {
+            peekLabel.text = "Строк в свёрнутом виде: $n"
+        }
+        showPeek(peekSeek.progress + 1)
+
+        peekSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                CollapsePrefs.set(this@SettingsActivity, p + 1)
+                showPeek(p + 1)
+            }
+
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
     }
 
     // ---- вкладка «Помощь» ----
