@@ -199,7 +199,8 @@ repeat(forever) {
                 Toast.makeText(this, "Сначала включите службу", Toast.LENGTH_LONG).show()
             }
         })
-
+        
+        if (savedInstanceState == null) openIncoming(intent, true)
         val draftText = Draft.text(this)
         if (draftText != null && Theme.draftText == null) {
             val draftName = Draft.name(this)
@@ -220,6 +221,59 @@ repeat(forever) {
         refresh(null)
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openIncoming(intent, false)
+    }
+
+    private fun displayName(uri: android.net.Uri): String {
+        var raw: String? = null
+        try {
+            contentResolver.query(
+                uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
+            )?.use { c ->
+                if (c.moveToFirst()) raw = c.getString(0)
+            }
+        } catch (e: Exception) {
+        }
+        val full: String = raw ?: uri.lastPathSegment?.substringAfterLast('/') ?: "script"
+        val base = if (full.contains('.')) full.substringBeforeLast('.') else full
+        return base.trim().ifEmpty { "script" }
+    }
+
+    private fun openIncoming(i: Intent?, fromCreate: Boolean) {
+        if (i == null || i.action != Intent.ACTION_VIEW) return
+        val uri = i.data ?: return
+        i.action = null
+        val raw = try {
+            contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        } catch (e: Exception) {
+            null
+        }
+        if (raw == null) {
+            Toast.makeText(this, "Не удалось прочитать файл", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (raw.length > 2000000) {
+            Toast.makeText(this, "Файл слишком большой", Toast.LENGTH_LONG).show()
+            return
+        }
+        val text = raw.replace("\r\n", "\n").replace('\r', '\n').removePrefix("\uFEFF")
+        val name = displayName(uri)
+        Draft.clear(this)
+        if (fromCreate && Store.names(this).isNotEmpty()) {
+            // выпадающий список сам выставит выбор чуть позже, поэтому отдаём текст через черновик
+            Theme.draftText = text
+            Theme.draftName = name
+            Theme.draftAt = System.currentTimeMillis()
+        } else {
+            nameEdit.setText(name)
+            scriptEdit.setText(text)
+        }
+        Toast.makeText(this, "Открыт файл: $name", Toast.LENGTH_SHORT).show()
+    }
+    
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         ScriptIO.handleResult(this, scriptEdit, requestCode, resultCode, data)
