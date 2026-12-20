@@ -171,6 +171,7 @@ repeat(forever) {
             btn("Новый") {
                 nameEdit.setText("")
                 scriptEdit.setText("")
+                loadedName = null
             },
             btn("Удалить") { delete() }
         ))
@@ -393,6 +394,7 @@ repeat(forever) {
         if (n.isEmpty()) return
         Store.delete(this, n)
         Draft.clear(this)
+        loadedName = null
         nameEdit.setText("")
         scriptEdit.setText("")
         refresh(null)
