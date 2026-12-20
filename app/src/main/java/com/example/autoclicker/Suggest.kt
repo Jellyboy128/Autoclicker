@@ -164,10 +164,20 @@ object SuggestBar {
                         val w = ed.substring(st, p).lowercase()
                         if (w.isNotEmpty() && item.name.lowercase().startsWith(w)) {
                             val paren = p < ed.length && ed[p] == '('
-                            val text = if (paren && item.insert.contains("(")) item.name else item.insert
-                            val back = if (text == item.insert) item.back else 0
+                              var text = if (paren && item.insert.contains("(")) item.name else item.insert
+                            var cur = if (text == item.insert) text.length - item.back else text.length
+                            if (text == item.insert && text.contains('\n')) {
+                                val on = AutoPrefs.enabled(act)
+                                val sp = " ".repeat(if (on) AutoPrefs.size(act) else 2)
+                                val all = ed.toString()
+                                val ls = all.lastIndexOf('\n', st - 1) + 1
+                                val base = if (on) all.substring(ls, st).takeWhile { it == ' ' || it == '\t' } else ""
+                                val nl = text.indexOf('\n')
+                                text = text.substring(0, nl) + "\n" + base + sp + "\n" + base + "}"
+                                if (item.name == "else") cur = nl + 1 + base.length + sp.length
+                            }
                             ed.replace(st, p, text)
-                            edit.setSelection(st + text.length - back)
+                            edit.setSelection(st + cur)
                         } else {
                             refresh()
                         }
