@@ -343,6 +343,7 @@ class CodeEditor(private val ctx: Context) {
             }
         })
         edit.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> gutter.refresh() }
+        edit.addTextChangedListener(AutoEdit(ctx, edit))
     }
 
     private var savedSel = 0
@@ -435,5 +436,90 @@ class CodeEditor(private val ctx: Context) {
         Highlighter.scanRange(e, s, mode, defsNow, chunkPos, end)
         chunkPos = end
         if (chunkPos < s.length) ui.post(chunkTask) else chunking = false
+    }
+}
+
+object AutoPrefs {
+    private fun p(c: Context) = c.getSharedPreferences("autoclicker", Context.MODE_PRIVATE)
+
+    fun enabled(c: Context): Boolean = p(c).getBoolean("auto_edit_on", true)
+
+    fun setEnabled(c: Context, v: Boolean) {
+        p(c).edit().putBoolean("auto_edit_on", v).apply()
+    }
+
+    fun size(c: Context): Int = p(c).getInt("indent_size", 2).coerceIn(1, 3)
+
+    fun setSize(c: Context, v: Int) {
+        p(c).edit().putInt("indent_size", v.coerceIn(1, 3)).apply()
+    }
+}
+
+class AutoEdit(private val ctx: Context, private val edit: EditText) : TextWatcher {
+    private var busy = false
+    private var pos = -1
+
+    override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+
+    override fun onTextChanged(s: CharSequence?, st: Int, before: Int, count: Int) {
+        pos = -1
+        if (busy || s == null || !edit.hasFocus()) return
+        if (before == 0 && count == 1 && st < s.length) pos = st
+    }
+
+    override fun afterTextChanged(e: Editable?) {
+        if (e == null || busy || pos < 0) return
+        val p = pos
+        pos = -1
+        if (!AutoPrefs.enabled(ctx) || p >= e.length) return
+        busy = true
+        try {
+            handle(e, p, e[p])
+        } finally {
+            busy = false
+        }
+    }
+
+    private fun handle(e: Editable, p: Int, c: Char) {
+        val s = e.toString()
+        val next: Char? = if (p + 1 < s.length) s[p + 1] else null
+        val size = AutoPrefs.size(ctx)
+        when (c) {
+            '(', '{' -> {
+                val close = if (c == '(') ')' else '}'
+                if (next == null || next.isWhitespace() || next == ')' || next == '}' || next == ';' || next == ',') {
+                    e.insert(p + 1, close.toString())
+                    edit.setSelection(p + 1)
+                }
+            }
+            ')', '}' -> {
+                if (next == c) {
+                    e.delete(p, p + 1)
+                    edit.setSelection(p + 1)
+                } else if (c == '}') {
+                    val ls = s.lastIndexOf('\n', p - 1) + 1
+                    val prefix = s.substring(ls, p)
+                    if (prefix.isNotEmpty() && prefix.all { it == ' ' }) {
+                        val k = minOf(size, prefix.length)
+                        e.delete(p - k, p)
+                        edit.setSelection(p - k + 1)
+                    }
+                }
+            }
+            '\n' -> {
+                val ls = s.lastIndexOf('\n', p - 1) + 1
+                val prev = s.substring(ls, p)
+                val indent = prev.takeWhile { it == ' ' || it == '\t' }
+                val opens = prev.substringBefore("//").trimEnd().endsWith("{")
+                val extra = if (opens) " ".repeat(size) else ""
+                if (opens && next == '}') {
+                    e.insert(p + 1, indent + extra + "\n" + indent)
+                    edit.setSelection(p + 1 + indent.length + extra.length)
+                } else if (indent.isNotEmpty() || extra.isNotEmpty()) {
+                    e.insert(p + 1, indent + extra)
+                    edit.setSelection(p + 1 + indent.length + extra.length)
+                }
+            }
+        }
     }
 }
