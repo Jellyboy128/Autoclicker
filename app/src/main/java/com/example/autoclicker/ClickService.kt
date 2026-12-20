@@ -12,6 +12,9 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.ViewConfiguration
+import android.widget.ScrollView
 import android.view.Display
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -40,6 +43,8 @@ class ClickService : AccessibilityService(), Env {
     private var panel: View? = null
     private var toggleBtn: IconButton? = null
     private var picker: View? = null
+    private var quickList: View? = null
+    private var quickClosedAt = 0L
     private var worker: Thread? = null
     private var lastShotAt = 0L
     private val marks by lazy { TouchMarks(this) }
@@ -175,6 +180,9 @@ class ClickService : AccessibilityService(), Env {
         var startY = 0
         var touchX = 0f
         var touchY = 0f
+        var moved = false
+        var wasOpen = false
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
         grip.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -182,14 +190,26 @@ class ClickService : AccessibilityService(), Env {
                     startY = lp.y
                     touchX = e.rawX
                     touchY = e.rawY
+                    moved = false
+                    wasOpen = quickList != null
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    lp.x = startX + (e.rawX - touchX).toInt()
-                    lp.y = startY + (e.rawY - touchY).toInt()
+                    val dx = (e.rawX - touchX).toInt()
+                    val dy = (e.rawY - touchY).toInt()
+                    if (!moved && abs(dx) < slop && abs(dy) < slop) return@setOnTouchListener true
+                    moved = true
+                    hideQuickList()
+                    lp.x = startX + dx
+                    lp.y = startY + dy
                     wm.updateViewLayout(root, lp)
                 }
                 MotionEvent.ACTION_UP -> {
-                    PanelPrefs.save(this, lp.x, lp.y)
+                    if (moved) {
+                        PanelPrefs.save(this, lp.x, lp.y)
+                    } else {
+                        val justClosed = SystemClock.uptimeMillis() - quickClosedAt < 350
+                        if (wasOpen || justClosed) hideQuickList() else showQuickList(lp.x, lp.y)
+                    }
                 }
             }
             true
@@ -202,6 +222,7 @@ class ClickService : AccessibilityService(), Env {
 
     fun hidePanel() {
         ui.removeCallbacks(dimTask)
+        hideQuickList()
         toggleBtn = null
         val p = panel ?: return
         try {
@@ -211,6 +232,111 @@ class ClickService : AccessibilityService(), Env {
         panel = null
     }
 
+    // ---- быстрый список скриптов ----
+
+    private fun hideQuickList() {
+        val v = quickList ?: return
+        quickList = null
+        quickClosedAt = SystemClock.uptimeMillis()
+        try {
+            windowManager?.removeView(v)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun showQuickList(px: Int, py: Int) {
+        val wm = windowManager ?: return
+        val ph = panel?.height ?: dp(50)
+        val dm = resources.displayMetrics
+        val names = Store.names(this)
+        val active = Store.active(this)
+        val ink = Color.parseColor("#01579B")
+        val rowH = dp(44)
+        val w = dp(210)
+
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(4), dp(4), dp(4), dp(4))
+
+        fun row(text: String): TextView {
+            val tv = TextView(this)
+            tv.text = text
+            tv.textSize = 16f
+            tv.setTextColor(ink)
+            tv.gravity = Gravity.CENTER_VERTICAL
+            tv.setPadding(dp(12), 0, dp(12), 0)
+            tv.maxLines = 1
+            tv.ellipsize = android.text.TextUtils.TruncateAt.END
+            box.addView(
+                tv,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, rowH)
+            )
+            return tv
+        }
+
+        if (names.isEmpty()) row("Нет сохранённых скриптов")
+        for (n in names) {
+            val tv = row(n)
+            if (n == active) {
+                val hl = GradientDrawable()
+                hl.setColor(Color.parseColor("#81D4FA"))
+                hl.cornerRadius = dp(14).toFloat()
+                tv.background = hl
+                tv.setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            tv.setOnClickListener {
+                Store.setActive(this, n)
+                hideQuickList()
+                val extra = if (running) " (со следующего запуска)" else ""
+                Toast.makeText(this, "Выбран: $n$extra", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        val bg = GradientDrawable()
+        bg.setColor(Color.parseColor("#B3E5FC"))
+        bg.cornerRadius = dp(18).toFloat()
+        val scroll = ScrollView(this)
+        scroll.background = bg
+        scroll.addView(box)
+        scroll.setOnTouchListener { _, e ->
+            if (e.action == MotionEvent.ACTION_OUTSIDE) {
+                hideQuickList()
+                true
+            } else {
+                false
+            }
+        }
+
+        val desired = maxOf(1, names.size) * rowH + dp(8)
+        val gap = dp(4)
+        var y = py + ph + gap
+        var h = desired
+        val room = dm.heightPixels - y - dp(24)
+        if (h > room) {
+            if (room >= dp(120)) {
+                h = room
+            } else {
+                h = minOf(desired, maxOf(dp(60), py - gap - dp(8)))
+                y = maxOf(0, py - gap - h)
+            }
+        }
+
+        val lp = WindowManager.LayoutParams(
+            w,
+            h,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = px.coerceIn(0, maxOf(0, dm.widthPixels - w))
+        lp.y = y
+        wm.addView(scroll, lp)
+        quickList = scroll
+        wake()
+    }
     // ---- пипетка: заморозка экрана, лупа, точки и области ----
 
     private fun makeButton(label: String, onClick: () -> Unit): Button {
@@ -231,6 +357,7 @@ class ClickService : AccessibilityService(), Env {
     fun startPicker() {
         if (picker != null || pickerStarting) return
         pickerStarting = true
+        hideQuickList()
         panel?.visibility = View.INVISIBLE
         ui.postDelayed({
             Thread {
