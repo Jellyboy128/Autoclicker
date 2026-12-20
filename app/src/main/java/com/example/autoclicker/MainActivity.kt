@@ -30,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var logView: TextView
     private lateinit var editor: CodeEditor
     private var names: List<String> = emptyList()
+    private var loadedName: String? = null
 
     private val sample = """// Пример: листаем экран вверх и вниз
 repeat(forever) {
@@ -113,10 +114,12 @@ repeat(forever) {
                     if (dt != null && System.currentTimeMillis() - Theme.draftAt < 3000) {
                         nameEdit.setText(Theme.draftName ?: n)
                         scriptEdit.setText(dt)
+                        loadedName = null
                     } else {
                         nameEdit.setText(n)
                         scriptEdit.setText(Store.load(this@MainActivity, n))
                         Draft.clear(this@MainActivity)
+                        loadedName = n
                     }
                     Theme.draftText = null
                     Store.setActive(this@MainActivity, n)
@@ -262,6 +265,7 @@ repeat(forever) {
         val text = raw.replace("\r\n", "\n").replace('\r', '\n').removePrefix("\uFEFF")
         val name = displayName(uri)
         Draft.clear(this)
+        loadedName = null
         if (fromCreate && Store.names(this).isNotEmpty()) {
             // выпадающий список сам выставит выбор чуть позже, поэтому отдаём текст через черновик
             Theme.draftText = text
@@ -347,9 +351,23 @@ repeat(forever) {
             Toast.makeText(this, "Введите имя скрипта", Toast.LENGTH_SHORT).show()
             return
         }
+        if (n != loadedName && Store.names(this).contains(n)) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Скрипт уже существует")
+                .setMessage("Скрипт с именем «$n» уже существует. Вы уверены, что хотите сохранить? Данные старого скрипта будут потеряны безвозвратно.")
+                .setNegativeButton("Отменить", null)
+                .setPositiveButton("Перезаписать") { _, _ -> doSave(n) }
+                .show()
+            return
+        }
+        doSave(n)
+    }
+
+    private fun doSave(n: String) {
         Store.save(this, n, scriptEdit.text.toString())
         Draft.clear(this)
         Store.setActive(this, n)
+        loadedName = n
         refresh(n)
         check()
         Toast.makeText(this, "Сохранено", Toast.LENGTH_SHORT).show()
