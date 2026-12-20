@@ -303,6 +303,81 @@ class SettingsActivity : Activity() {
             override fun onStartTrackingTouch(sb: SeekBar?) {}
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
+        content.addView(label("Авто-отступ и скобки", 16f))
+        val autoSwitch = Switch(this)
+        autoSwitch.text = "Авто-отступ и закрытие скобок"
+        autoSwitch.setTextColor(dark)
+        autoSwitch.isChecked = AutoPrefs.enabled(this)
+        content.addView(autoSwitch)
+
+        val indentLabel = TextView(this)
+        indentLabel.setTextColor(dark)
+        indentLabel.setPadding(0, dp(8), 0, dp(4))
+        content.addView(indentLabel)
+
+        val indentSeek = SeekBar(this)
+        indentSeek.max = 2
+        indentSeek.progress = AutoPrefs.size(this) - 1
+        indentSeek.progressTintList = ColorStateList.valueOf(dark)
+        indentSeek.thumbTintList = ColorStateList.valueOf(dark)
+        content.addView(indentSeek)
+
+        val indentEnds = LinearLayout(this)
+        indentEnds.orientation = LinearLayout.HORIZONTAL
+        val indentGravities = intArrayOf(Gravity.START, Gravity.CENTER_HORIZONTAL, Gravity.END)
+        for (i in 0..2) {
+            val t = TextView(this)
+            t.text = (i + 1).toString()
+            t.textSize = 12f
+            t.setTextColor(dark)
+            t.gravity = indentGravities[i]
+            indentEnds.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        content.addView(indentEnds)
+
+        content.addView(label("Пример отступа"))
+        val indentPreview = TextView(this)
+        indentPreview.typeface = Typeface.MONOSPACE
+        indentPreview.textSize = 13f
+        indentPreview.setTextColor(Color.parseColor("#263238"))
+        indentPreview.setBackgroundColor(Color.WHITE)
+        indentPreview.setPadding(dp(12), dp(12), dp(12), dp(12))
+        content.addView(indentPreview)
+
+        content.addView(
+            note("Когда включено: при вводе « ( » или « { » сразу добавляется закрывающая скобка, а курсор встаёт между ними. Если нажать Enter между « { » и « } », блок раскроется, и внутри появится отступ. Новая строка всегда начинается с отступа предыдущей, а после « { » он увеличивается на выбранное число пробелов. Внутри вложенных блоков (if, repeat, while) отступы накапливаются. Если ввести « ) » или « } » перед такой же уже стоящей скобкой, курсор просто перепрыгнет её. Если ввести « } » на пустой строке с отступом, отступ уменьшится сам. Ползунок задаёт, на сколько пробелов увеличивается отступ внутри скобок { }.")
+        )
+
+        fun showIndent(n: Int) {
+            val w = if (n == 1) "пробел" else "пробела"
+            indentLabel.text = "Размер отступа: $n $w"
+            val sp = " ".repeat(n)
+            indentPreview.text = "repeat(forever) {\n" + sp + "if (x) {\n" + sp + sp + "click(a);\n" + sp + "}\n}"
+        }
+        fun showAutoState(on: Boolean) {
+            val a = if (on) 1f else 0.4f
+            indentSeek.isEnabled = on
+            indentSeek.alpha = a
+            indentLabel.alpha = a
+            indentEnds.alpha = a
+            indentPreview.alpha = a
+        }
+        showIndent(indentSeek.progress + 1)
+        showAutoState(autoSwitch.isChecked)
+
+        autoSwitch.setOnCheckedChangeListener { _, v ->
+            AutoPrefs.setEnabled(this, v)
+            showAutoState(v)
+        }
+        indentSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                AutoPrefs.setSize(this@SettingsActivity, p + 1)
+                showIndent(p + 1)
+            }
+
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
     }
 
     // ---- вкладка «Помощь» ----
