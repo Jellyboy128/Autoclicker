@@ -44,6 +44,7 @@ class ClickService : AccessibilityService(), Env {
     private var toggleBtn: IconButton? = null
     private var picker: View? = null
     private var quickList: View? = null
+    private var errorView: View? = null
     private var quickClosedAt = 0L
     private var worker: Thread? = null
     private var lastShotAt = 0L
@@ -87,6 +88,83 @@ class ClickService : AccessibilityService(), Env {
         Store.addLog(this, msg)
         ui.post {
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+        private fun fail(msg: String) {
+        report(msg)
+        showError(msg)
+    }
+
+    private fun hideError() {
+        val v = errorView ?: return
+        errorView = null
+        try {
+            windowManager?.removeView(v)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun showError(msg: String) {
+        ui.post {
+            hideError()
+            val wm = windowManager ?: return@post
+            val dm = resources.displayMetrics
+            val ink = Color.parseColor("#01579B")
+
+            val card = LinearLayout(this)
+            card.orientation = LinearLayout.VERTICAL
+            card.setPadding(dp(16), dp(14), dp(16), dp(14))
+            val bg = GradientDrawable()
+            bg.setColor(Color.parseColor("#B3E5FC"))
+            bg.cornerRadius = dp(22).toFloat()
+            card.background = bg
+
+            val title = TextView(this)
+            title.text = "Ошибка в скрипте"
+            title.textSize = 20f
+            title.setTypeface(null, android.graphics.Typeface.BOLD)
+            title.setTextColor(ink)
+            card.addView(title)
+
+            val inner = TextView(this)
+            inner.text = msg
+            inner.typeface = android.graphics.Typeface.MONOSPACE
+            inner.textSize = 14f
+            inner.setTextColor(ink)
+            inner.maxLines = 10
+            inner.ellipsize = android.text.TextUtils.TruncateAt.END
+            inner.setPadding(dp(12), dp(10), dp(12), dp(10))
+            val ibg = GradientDrawable()
+            ibg.setColor(Color.WHITE)
+            ibg.cornerRadius = dp(12).toFloat()
+            inner.background = ibg
+            val ilp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            ilp.setMargins(0, dp(10), 0, dp(10))
+            card.addView(inner, ilp)
+
+            card.addView(
+                makeButton("Закрыть") { hideError() },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+
+            val w = minOf(dm.widthPixels - dp(48), dp(360))
+            val lp = WindowManager.LayoutParams(
+                w,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT
+            )
+            lp.gravity = Gravity.CENTER
+            wm.addView(card, lp)
+            errorView = card
         }
     }
 
@@ -223,6 +301,7 @@ class ClickService : AccessibilityService(), Env {
     fun hidePanel() {
         ui.removeCallbacks(dimTask)
         hideQuickList()
+        hideError()
         toggleBtn = null
         val p = panel ?: return
         try {
@@ -506,6 +585,7 @@ class ClickService : AccessibilityService(), Env {
 
     fun startScript() {
         if (worker?.isAlive == true) return
+        hideError()
         val name = Store.active(this)
         val text = Store.load(this, name)
         if (name.isEmpty() || text.isBlank()) {
@@ -515,7 +595,7 @@ class ClickService : AccessibilityService(), Env {
         val prog = try {
             Parser(Lexer(text).lex()).parseProgram()
         } catch (e: ScriptError) {
-            report("Ошибка, строка ${e.line}: ${e.message}")
+            fail("Ошибка, строка ${e.line}: ${e.message}")
             return
         }
         val loopAll = Store.loop(this)
@@ -533,9 +613,9 @@ class ClickService : AccessibilityService(), Env {
             } catch (e: InterruptedException) {
                 report("Остановлено кнопкой")
             } catch (e: ScriptError) {
-                report("Ошибка, строка ${e.line}: ${e.message}")
+                fail("Ошибка, строка ${e.line}: ${e.message}")
             } catch (e: Exception) {
-                report("Сбой: ${e.message}")
+                fail("Сбой: ${e.message}")
             } finally {
                 running = false
                 ui.post { updateToggle() }
