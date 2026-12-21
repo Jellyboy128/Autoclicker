@@ -31,4 +31,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    externalNativeBuild {
+        ndkBuild {
+            path = "app/src/main/jni/Android.mk"
+        }
+        // Alternatively, use CMake:
+        // cmake {
+        //   path = "app/src/main/jni/CMakeLists.txt"
+        // }
+    }
 }
