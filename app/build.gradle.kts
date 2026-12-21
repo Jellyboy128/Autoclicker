@@ -33,7 +33,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     externalNativeBuild {
         ndkBuild {
-            path = "app/src/main/jni/Android.mk"
+            path = file("app/src/main/jni/Android.mk")
         }
         // Alternatively, use CMake:
         // cmake {
