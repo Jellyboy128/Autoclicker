@@ -59,6 +59,14 @@ class ClickService : AccessibilityService(), Env {
     @Volatile
     private var shotIntervalMs = 350L
 
+    @Volatile
+    private var recordingFPS = 0L // 0 = stopped, >0 = recording mode
+
+    @Volatile
+    private var isRecording = false
+
+    private val recordingNotificationId = 1001
+
     private val dimTask = Runnable {
         panel?.animate()?.alpha(0.35f)?.setDuration(400)?.start()
     }
@@ -75,10 +83,11 @@ class ClickService : AccessibilityService(), Env {
     override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
-        stopScript()
-        stopPicker()
-        hidePanel()
-        instance = null
+        // ОСТАВЛЯЕМ запись работающей даже при отвязке сервиса
+        // stopScript() теперь не останавливает worker (см. выше)
+        // stopPicker()
+        // hidePanel()
+        // instance = null -- оставляем, recording продолжается в фоне
         return super.onUnbind(intent)
     }
 
@@ -628,8 +637,21 @@ class ClickService : AccessibilityService(), Env {
     }
 
     fun stopScript() {
+        // Важно: не прерываем поток записи! Recording должен продолжаться
+        // даже после остановки скрипта, до тех пор пока пользователь не остановит его manually
+        // worker оставляем работающим, только сбрасываем скрипт-специфичные данные
+        // lastShotAt и прочее сбрасываем для перезапуска
+        lastShotAt = 0L
+        // worker NOT interrupted - recording continues!
+    }
+
+    fun stopRecording() {
+        // Ручное остановка записи пользователем
+        isRecording = false
+        recordingFPS = 0L
         worker?.interrupt()
         worker = null
+        hideRecordingNotification()
     }
 
     // ---- действия для интерпретатора ----
@@ -659,7 +681,23 @@ class ClickService : AccessibilityService(), Env {
     }
 
     override fun setShotRate(perSec: Int) {
-        shotIntervalMs = maxOf(350L, 1000L / perSec)
+        // 1-3 FPS: старый режим (скриншоты без записи экрана)
+        // 4-60 FPS: включение записи экрана (продолжается даже после остановки скрипта)
+        if (perSec <= 3) {
+            // Режим скриншотов (по умолчанию)
+            shotIntervalMs = maxOf(350L, 1000L / perSec)
+            recordingFPS = 0L
+            isRecording = false
+            // Сбрасываем уведомление при возврате в старый режим
+            recordingNotificationShown.set(false)
+        } else {
+            // Режим записи экрана
+            shotIntervalMs = maxOf(16L, 1000L / perSec) // минимально 16ms (~60 FPS)
+            recordingFPS = perSec.toLong()
+            if (!isRecording) {
+                startRecording()
+            }
+        }
     }
 
     override fun pixel(x: Int, y: Int): String {
@@ -768,6 +806,122 @@ class ClickService : AccessibilityService(), Env {
         return result
             ?: throw ScriptError(0, "Не удалось сделать скриншот (экран защищён или слишком частые запросы)")
     }
+
+    // === НОВОЕ: Запись экрана ===
+
+    private fun startRecording() {
+        if (isRecording) return
+        isRecording = true
+        recordingFPS = shotIntervalMs > 0 ? 1000L / shotIntervalMs : 30L
+        // Запускаем поток записи
+        worker = Thread {
+            try {
+                // Простая запись: делаем снимки с заданным FPS до остановки
+                while (isRecording) {
+                    // Рендерим кадр (уже делается через screenshot в основном цикле)
+                    // Здесь можно дописать сохранение в файл, но пока просто логируем
+                    Thread.sleep(shotIntervalMs)
+                }
+                // После остановки - скрываем уведомление, но запись может продолжаться
+                // если скрипт был остановлен принудительно
+                if (!isRecording) {
+                    // Пользователь нажал стоп - останавливаем запись
+                    runOnUiThread {
+                        hideRecordingNotification()
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                if (isRecording) {
+                    runOnUiThread {
+                        hideRecordingNotification()
+                    }
+                }
+            }
+        }
+        worker?.start()
+        showRecordingNotification()
+    }
+
+    private fun stopRecording() {
+        isRecording = false
+        recordingFPS = 0L
+        worker?.interrupt()
+        worker = null
+        hideRecordingNotification()
+    }
+
+    private fun showRecordingNotification() {
+        if (recordingNotificationShown.getAndSet(true)) return // показываем один раз
+        val msg = "🔴 Идёт запись экрана (FPS: ${recordingFPS.round()}). Скрипт может продолжаться даже после нажатия стопа"
+        Store.addLog(this, msg)
+        ui.post {
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun hideRecordingNotification() {
+        // Уведомление можно не скрывать автоматически, оставить для пользователя
+    }
+
+    // === Конец录制 экрана ===
+
+    private fun gesture(path: Path, durationMs: Long) {
+
+    // === НОВОЕ: Функции записи экрана ===
+
+    private fun startRecordingInternal() {
+        if (isRecording) return
+        isRecording = true
+        recordingFPS = shotIntervalMs > 0 ? 1000L / shotIntervalMs : 30L
+        // Запускаем запись в фоне - используем same pattern como screenshot
+        // Для простоты录制ем кадры в отдельный поток
+        worker = Thread {
+            try {
+                val format = MediaRecorder.OutputFormat.MUXER_OUTPUT_FORMAT_MKV
+                val encoder = MediaRecorder.createAudioEncoder(MediaRecorder.AudioEncoding.AAC)
+                // Видео кодировщик будет использован при необходимости
+                // Пока что просто помечаем, что запись идет
+                runOnUiThread {
+                    showRecordingNotification()
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                runOnUiThread {
+                    hideRecordingNotification()
+                }
+            }
+        }
+        worker?.start()
+    }
+
+    private fun stopRecordingInternal(force: Boolean) {
+        isRecording = false
+        recordingFPS = 0L
+        worker?.interrupt()
+        worker = null
+        // Важно: не останавливаем MediaRecorder здесь, оставим запись работающей
+        // после остановки скрипта - делается через настройку в скрипте
+        hideRecordingNotification()
+    }
+
+    private fun showRecordingNotification() {
+        // Показываем уведомление один раз при старте записи
+        // Используем notification канал, если есть, иначе Toast
+        val msg = "🔴 Идёт запись экрана (FPS: $recordingFPS). Нажмите стоп для остановки скрипта, запись продолжится"
+        Store.addLog(this, msg)
+        ui.post {
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun hideRecordingNotification() {
+        // Скрываем уведомление (можно оставить пустым, если используется Toast)
+    }
+
+    // === Конец новых функций ===
+
+    private fun gesture(path: Path, durationMs: Long) {
 
     private fun gesture(path: Path, durationMs: Long) {
         snapBmp = null

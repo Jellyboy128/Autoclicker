@@ -545,8 +545,9 @@ class Interpreter(private val env: Env) {
             "log" -> env.log(a.joinToString(" "))
             "fps" -> {
                 need(1)
-                if (n(0) < 1 || n(0) > 3) {
-                    throw ScriptError(c.line, "fps: допустимо от 1 до 3 (скриншотов в секунду)")
+                // 1-60 FPS: <=3 — старый режим (скриншоты), >3 — включение записи экрана
+                if (n(0) < 1 || n(0) > 60) {
+                    throw ScriptError(c.line, "fps: допустимо от 1 до 60 ФПС")
                 }
                 env.setShotRate(n(0))
             }
