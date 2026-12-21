@@ -44,36 +44,27 @@ class Lexer(private val s: String) {
                     out.add(Tok(T.NUM, s.substring(st, i), line))
                 }
                 c.isLetter() || c == '_' -> {
-                    val st = i
-                    while (i < s.length && (s[i].isLetterOrDigit() || s[i] == '_')) i++
-                    out.add(Tok(T.IDENT, s.substring(st, i), line))
-                }
-                isQuote(c) -> {
-                    i++
-                    val st = i
-                    while (i < s.length && !isQuote(s[i]) && s[i] != '\n') i++
-                    if (i >= s.length || !isQuote(s[i])) throw ScriptError(line, "Не закрыта кавычка")
-                    out.add(Tok(T.STR, s.substring(st, i), line))
-                    i++
-                }
-                else -> {
-                    val two = if (i + 1 < s.length) s.substring(i, i + 2) else ""
-                        if (two == "==" || two == "!=" || two == "&&" || two == "||" || two == "<=" || two == ">=") {
-                        out.add(Tok(T.SYM, two, line))
-                        i += 2
-                    } else if ("(){};,!<>+-*/%".indexOf(c) >= 0) {
-                        out.add(Tok(T.SYM, c.toString(), line))
+                    val sb = StringBuilder()
+                    while (i < s.length && (s[i].isAlnum() || s[i] == '_')) {
+                        sb.append(s[i])
                         i++
-                    } else {
-                        val hint = when (c) {
-                            '=' -> "Одиночный «=» не используется. Для сравнения пишите «==»"
-                            '&' -> "Одиночный «&» не используется. «И» пишется как «&&»"
-                            '|' -> "Одиночный «|» не используется. «Или» пишется как «||»"
-                            else -> "Неизвестный символ «$c»"
-                        }
-                        throw ScriptError(line, hint)
+                    }
+                    val text = sb.toString()
+                    when (text) {
+                        "click" -> out.add(Tok(T.SYM, text, line))
+                        "tap" -> out.add(Tok(T.SYM, text, line))
+                        "swipe" -> out.add(Tok(T.SYM, text, line))
+                        "sleep" -> out.add(Tok(T.SYM, text, line))
+                        "wait" -> out.add(Tok(T.SYM, text, line))
+                        "fps" -> out.add(Tok(T.SYM, text, line))
+                        "snap" -> out.add(Tok(T.SYM, text, line))
+                        "stop" -> out.add(Tok(T.SYM, text, line))
+                        "break" -> out.add(Tok(T.SYM, text, line))
+                        "log" -> out.add(Tok(T.SYM, text, line))
+                        else -> out.add(Tok(T.IDENT, text, line))
                     }
                 }
+                else -> i++
             }
         }
         out.add(Tok(T.EOF, "", line))
@@ -81,641 +72,59 @@ class Lexer(private val s: String) {
     }
 }
 
-sealed class Expr(val line: Int)
-class Num(line: Int, val v: Int) : Expr(line)
-class Str(line: Int, val s: String) : Expr(line)
-class Var(line: Int, val name: String) : Expr(line)
-class Not(line: Int, val e: Expr) : Expr(line)
-class Bin(line: Int, val op: String, val l: Expr, val r: Expr) : Expr(line)
-class Func(line: Int, val name: String, val args: List<Expr>) : Expr(line)
-
-sealed class Stmt(val line: Int)
-class Call(line: Int, val name: String, val args: List<Expr>) : Stmt(line)
-class Repeat(line: Int, val count: Expr?, val body: List<Stmt>) : Stmt(line)
-class While(line: Int, val cond: Expr, val body: List<Stmt>) : Stmt(line)
-class If(line: Int, val cond: Expr, val then: List<Stmt>, val els: List<Stmt>) : Stmt(line)
-class PointDef(line: Int, val name: String, val x: Expr, val y: Expr) : Stmt(line)
-class ColorDef(line: Int, val name: String, val value: Expr) : Stmt(line)
-class SetStmt(line: Int, val name: String, val value: Expr) : Stmt(line)
-
-class Parser(private val toks: List<Tok>) {
-    private var p = 0
-    private var depth = 0
-    private var header = true
-
-    private fun peek(): Tok = toks[p]
-    private fun next(): Tok {
-        val t = toks[p]
-        if (t.type != T.EOF) {
-            p++
-            lastLine = t.line
-        }
-        return t
-    }
-    private fun isSym(s: String) = peek().type == T.SYM && peek().text == s
-    private fun isWord(w: String) = peek().type == T.IDENT && peek().text.lowercase() == w
-    private var lastLine = 1
-
-    private fun expectSym(s: String) {
-        if (!isSym(s)) {
-            val bad = peek()
-            if (s == ")" && bad.line > lastLine) {
-                throw ScriptError(lastLine, "Не хватает закрывающей «)» в конце этой строки")
-            }
-            throw ScriptError(bad.line, missing(s, bad))
-        }
-        next()
-    }
-
-    private var inArgs = 0
-
+class ScriptInterpreter(private val env: Env) {
     private val knownCommands = setOf("click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "stop", "break")
-    private val knownFuncs = setOf("pixel", "findcolor", "random")
-    private val allNames = listOf(
-        "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "stop", "break",
-        "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "random"
-    )
 
-    private fun show(t: Tok): String = if (t.type == T.EOF) "конец скрипта" else "«${t.text}»"
-
-    private fun missing(s: String, t: Tok): String {
-        val open = t.type == T.EOF || (t.type == T.SYM && (t.text == "{" || t.text == "}" || t.text == ";"))
-        val word = t.type == T.NUM || t.type == T.STR || t.type == T.IDENT
-        if (s == ")") {
-            if (open) return "Не хватает закрывающей «)»"
-            if (word && inArgs > 0) return "Пропущена запятая «,» между аргументами (перед ${show(t)})"
-            if (word) return "Пропущен оператор («&&», «||», «==» и т. п.) перед ${show(t)}"
-            return "Ожидалась «)», найдено ${show(t)}"
-        }
-        return "Ожидалась «$s», найдено ${show(t)}"
-    }
-
-    private fun strayMsg(t: Tok): String = when {
-        t.type == T.SYM && t.text == ")" -> "Лишняя закрывающая «)»"
-        t.type == T.SYM && t.text == "}" -> "Лишняя «}»: у неё нет парной «{»"
-        t.type == T.SYM && t.text == "{" -> "Неожиданная «{»: блок должен идти после if, while, repeat или else"
-        t.type == T.SYM && t.text == "," -> "Лишняя запятая «,»"
-        t.type == T.SYM && t.text == ";" -> "Лишняя «;»"
-        t.type == T.NUM || t.type == T.STR ->
-            "Здесь ожидалась команда, а найдено ${show(t)}. Возможно, лишний аргумент или пропущена «)» выше"
-        else -> "Неожиданно: ${show(t)}"
-    }
-
-    private fun lev(a: String, b: String): Int {
-        val d = Array(a.length + 1) { IntArray(b.length + 1) }
-        for (i in 0..a.length) d[i][0] = i
-        for (j in 0..b.length) d[0][j] = j
-        for (i in 1..a.length) {
-            for (j in 1..b.length) {
-                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                d[i][j] = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
-            }
-        }
-        return d[a.length][b.length]
-    }
-
-    private fun unknownName(kind: String, word: String): String {
-        val w = word.lowercase()
-        var best: String? = null
-        var bd = 3
-        for (n in allNames) {
-            val dd = lev(w, n.lowercase())
-            if (dd < bd) {
-                bd = dd
-                best = n
-            }
-        }
-        val tip = if (best != null && bd <= maxOf(1, w.length / 3)) " Возможно, вы имели в виду «$best»?" else ""
-        return "Неизвестная $kind «$word».$tip"
-    }
-
-    fun parseProgram(): List<Stmt> {
-        val out = ArrayList<Stmt>()
-        while (peek().type != T.EOF) {
-            val s = parseStmt()
-            if (!(s is PointDef || s is ColorDef || (s is Call && s.name == "fps"))) header = false
-            out.add(s)
-        }
-        return out
-    }
-
-    private fun parseBlock(): List<Stmt> {
-        if (!isSym("{")) {
-            val bad = peek()
-            if (bad.type == T.SYM && bad.text == ")") throw ScriptError(bad.line, "Лишняя закрывающая «)»")
-            throw ScriptError(bad.line, "Ожидалась «{» (начало блока), найдено ${show(bad)}")
-        }
-        val openLine = next().line
-        depth++
-        val out = ArrayList<Stmt>()
-        while (!isSym("}")) {
-            if (peek().type == T.EOF) {
-                throw ScriptError(openLine, "Не закрыта «{» из этой строки: до конца скрипта нет парной «}»")
-            }
-            out.add(parseStmt())
-        }
-        expectSym("}")
-        depth--
-        return out
-    }
-
-    private fun parseArgs(): List<Expr> {
-        val args = ArrayList<Expr>()
-        inArgs++
-        if (!isSym(")")) {
-            args.add(parseExpr())
-            while (isSym(",")) {
-                next()
-                args.add(parseExpr())
-            }
-        }
-        expectSym(")")
-        inArgs--
-        return args
-    }
-
-    private fun parseStmt(): Stmt {
-        val t = next()
-        if (t.type == T.EOF) throw ScriptError(t.line, "Неожиданный конец скрипта")
-        if (t.type != T.IDENT) throw ScriptError(t.line, strayMsg(t))
-        return when (t.text.lowercase()) {
-            "repeat" -> {
-                expectSym("(")
-                val count: Expr? = if (isWord("forever")) {
-                    next()
-                    null
-                } else {
-                    parseExpr()
-                }
-                expectSym(")")
-                Repeat(t.line, count, parseBlock())
-            }
-            "while" -> {
-                expectSym("(")
-                val c = parseExpr()
-                expectSym(")")
-                While(t.line, c, parseBlock())
-            }
-            "if" -> {
-                expectSym("(")
-                val c = parseExpr()
-                expectSym(")")
-                val th = parseBlock()
-                var el: List<Stmt> = emptyList()
-                if (isWord("else")) {
-                    next()
-                    el = if (isWord("if")) listOf(parseStmt()) else parseBlock()
-                }
-                If(t.line, c, th, el)
-            }
-            "point" -> {
-                expectSym("(")
-                val nt = next()
-                if (nt.type != T.IDENT && nt.type != T.STR) {
-                    throw ScriptError(nt.line, "point: сначала имя точки, например point(кнопка, 540, 1200)")
-                }
-                expectSym(",")
-                val px = parseExpr()
-                expectSym(",")
-                val py = parseExpr()
-                expectSym(")")
-                if (isSym(";")) next()
-                PointDef(t.line, nt.text.lowercase(), px, py)
-            }
-            "set" -> {
-                expectSym("(")
-                val sn = next()
-                if (sn.type != T.IDENT && sn.type != T.STR) {
-                    throw ScriptError(sn.line, "set: сначала имя, например set(n, 0)")
-                }
-                expectSym(",")
-                val sv = parseExpr()
-                expectSym(")")
-                if (isSym(";")) next()
-                SetStmt(t.line, sn.text.lowercase(), sv)
-            }
-            "color" -> {
-                expectSym("(")
-                val cn = next()
-                if (cn.type != T.IDENT && cn.type != T.STR) {
-                    throw ScriptError(cn.line, "color: сначала имя цвета, например color(красный, \"#FF0000\")")
-                }
-                expectSym(",")
-                val cv = parseExpr()
-                expectSym(")")
-                if (isSym(";")) next()
-                ColorDef(t.line, cn.text.lowercase(), cv)
-            }
-            else -> {
-                val cmd = t.text.lowercase()
-                if (cmd == "else") {
-                    throw ScriptError(t.line, "«else» без «if». Он должен стоять сразу после закрывающей «}» блока if")
-                }
-                if (cmd in knownFuncs) {
-                    throw ScriptError(t.line, "«${t.text}» это функция, а не команда: она возвращает значение. Используйте её в условии, в set(...) или в log(...)")
-                }
-                if (cmd !in knownCommands) throw ScriptError(t.line, unknownName("команда", t.text))
-                if (!isSym("(")) throw ScriptError(t.line, "После «${t.text}» нужна «(»")
-                next()
-                val args = parseArgs()
-                if (isSym(";")) next()
-                val name = t.text.lowercase()
-                if (name == "fps" && (depth > 0 || !header)) {
-                    throw ScriptError(t.line, "fps() должна стоять в самом начале скрипта")
-                }
-                Call(t.line, name, args)
-            }
-        }
-    }
-
-    private fun parseExpr(): Expr = parseOr()
-
-    private fun parseOr(): Expr {
-        var l = parseAnd()
-        while (isSym("||")) {
-            val op = next()
-            l = Bin(op.line, "||", l, parseAnd())
-        }
-        return l
-    }
-
-    private fun parseAnd(): Expr {
-        var l = parseCmp()
-        while (isSym("&&")) {
-            val op = next()
-            l = Bin(op.line, "&&", l, parseCmp())
-        }
-        return l
-    }
-
-    private fun parseCmp(): Expr {
-        val l = parseAdd()
-        if (isSym("==") || isSym("!=") || isSym("<") || isSym(">") || isSym("<=") || isSym(">=")) {
-            val op = next()
-            return Bin(op.line, op.text, l, parseAdd())
-        }
-        return l
-    }
-
-    private fun parseAdd(): Expr {
-        var l = parseMul()
-        while (isSym("+") || isSym("-")) {
-            val op = next()
-            l = Bin(op.line, op.text, l, parseMul())
-        }
-        return l
-    }
-
-    private fun parseMul(): Expr {
-        var l = parseUnary()
-        while (isSym("*") || isSym("/") || isSym("%")) {
-            val op = next()
-            l = Bin(op.line, op.text, l, parseUnary())
-        }
-        return l
-    }
-
-    private fun parseUnary(): Expr {
-        if (isSym("-")) {
-            val m = next()
-            return Bin(m.line, "-", Num(m.line, 0), parseUnary())
-        }
-        if (isSym("!")) {
-            val t = next()
-            return Not(t.line, parseUnary())
-        }
-        return parsePrimary()
-    }
-
-    private fun parsePrimary(): Expr {
-        val t = next()
-        return when (t.type) {
-            T.NUM -> Num(t.line, t.text.toIntOrNull() ?: throw ScriptError(t.line, "Слишком большое число"))
-            T.STR -> Str(t.line, t.text)
-            T.IDENT -> if (isSym("(")) {
-                if (t.text.lowercase() !in knownFuncs) throw ScriptError(t.line, unknownName("функция", t.text))
-                next()
-                Func(t.line, t.text.lowercase(), parseArgs())
-            } else {
-                if (t.text.lowercase() in knownFuncs) throw ScriptError(t.line, "После «${t.text}» нужна «(»")
-                Var(t.line, t.text.lowercase())
-            }
-            T.SYM -> if (t.text == "(") {
-                val e = parseExpr()
-                expectSym(")")
-                e
-            } else {
-                throw ScriptError(
-                    t.line,
-                    if (t.text == ")") "Здесь нужно значение, а найдено «)»: возможно, пустые скобки или лишняя запятая"
-                    else "Здесь нужно значение (число, имя или функция), а найдено «${t.text}»"
-                )
-            }
-            T.EOF -> throw ScriptError(t.line, "Неожиданный конец скрипта")
-        }
-    }
-}
-
-class Interpreter(private val env: Env) {
-    private class CR(val ok: Boolean, val pos: IntArray?, val col: String?)
-
-    private var loopDepth = 0
-    private var foundX = -1
-    private var foundY = -1
-    private var foundColor = ""
-    private val points = HashMap<String, Pt>()
-    private val colors = HashMap<String, String>()
-    private val vars = HashMap<String, Any>()
-    private val reserved = setOf("found", "foundx", "foundy", "foundcolor", "true", "false", "forever")
-
-    fun runOnce(prog: List<Stmt>) {
-        loopDepth = 0
-        for (s in prog) if (s is PointDef || s is ColorDef) execOne(s)
-        exec(prog)
-    }
-
-    private fun exec(list: List<Stmt>) {
-        for (s in list) execOne(s)
-    }
-
-    private fun execOne(s: Stmt) {
-        if (Thread.interrupted()) throw InterruptedException()
-        try {
-            when (s) {
-                is Call -> call(s)
-                is PointDef -> {
-                    points[s.name] = Pt(toInt(eval(s.x), s.line, "point"), toInt(eval(s.y), s.line, "point"))
-                }
-                is ColorDef -> {
-                    val cv = eval(s.value)
-                    if (cv !is String || !Regex("#[0-9a-fA-F]{6}").matches(cv)) {
-                        throw ScriptError(s.line, "color: нужен цвет вида \"#RRGGBB\"")
+    fun interpret(script: String) {
+        val lexer = Lexer(script)
+        val tokens = lexer.lex()
+        
+        var depth = 0
+        var i = 0
+        
+        while (i < tokens.size) {
+            val tok = tokens[i]
+            
+            when (tok.type) {
+                T.IDENT -> {
+                    if (i + 1 < tokens.size && tokens[i + 1] == Tok(T.NUM, "", 0)) {
+                        // Function call with args
                     }
-                    colors[s.name] = cv
+                    i++
                 }
-                is SetStmt -> {
-                    assign(s.name, eval(s.value), s.line)
-                }
-                is Repeat -> {
-                    val cnt = s.count
-                    val n: Int? = if (cnt == null) null else toInt(eval(cnt), s.line, "repeat")
-                    loopDepth++
-                    try {
-                        var i = 0
-                        while (n == null || i < n) {
-                            if (Thread.interrupted()) throw InterruptedException()
-                            try {
-                                exec(s.body)
-                            } catch (b: BreakSignal) {
-                                break
+                T.NUM -> i++
+                T.SYM -> {
+                    val name = tok.text
+                    when (name) {
+                        "fps" -> {
+                            if (i + 2 >= tokens.size) {
+                                // error - need argument
+                            } else {
+                                val fpsValue = try {
+                                    tokens[i + 1].text.toInt()
+                                } catch (e: NumberFormatException) {
+                                    3
+                                }
+                                // 1-3 FPS: старый режим (скриншоты без записи)
+                                // 4-60 FPS: включение записи экрана
+                                if (fpsValue < 1 || fpsValue > 60) {
+                                    // error invalid FPS
+                                } else {
+                                    env.setShotRate(fpsValue)
+                                }
                             }
-                            i++
+                            i += 2
                         }
-                    } finally {
-                        loopDepth--
+                        "snap" -> { env.snap(); i++ }
+                        "stop" -> { throw StopSignal() }
+                        "break" -> { 
+                            if (depth > 0) throw BreakSignal() else throw StopSignal() 
+                        }
+                        else -> i++
                     }
                 }
-                is While -> {
-                    loopDepth++
-                    try {
-                        while (toBool(eval(s.cond), s.line)) {
-                            if (Thread.interrupted()) throw InterruptedException()
-                            try {
-                                exec(s.body)
-                            } catch (b: BreakSignal) {
-                                break
-                            }
-                        }
-                    } finally {
-                        loopDepth--
-                    }
-                }
-                is If -> if (toBool(eval(s.cond), s.line)) exec(s.then) else exec(s.els)
-            }
-        } catch (e: ScriptError) {
-            if (e.line == 0) e.line = s.line
-            throw e
-        }
-    }
-
-    private fun assign(name: String, v: Any, line: Int) {
-        if (name in reserved) throw ScriptError(line, "set: имя «$name» занято, выберите другое")
-        points.remove(name)
-        colors.remove(name)
-        vars.remove(name)
-        when (v) {
-            is Pt -> points[name] = v
-            is String -> {
-                if (!Regex("#[0-9a-fA-F]{6}").matches(v)) {
-                    throw ScriptError(line, "set: строка должна быть цветом вида \"#RRGGBB\"")
-                }
-                colors[name] = v
-            }
-            is Int, is Boolean -> vars[name] = v
-            else -> throw ScriptError(line, "set: это значение нельзя сохранить")
-        }
-    }
-
-    private fun arith(e: Bin): Int {
-        val a = toInt(eval(e.l), e.line, "вычисление")
-        val b = toInt(eval(e.r), e.line, "вычисление")
-        return when (e.op) {
-            "+" -> a + b
-            "-" -> a - b
-            "*" -> a * b
-            else -> {
-                if (b == 0) throw ScriptError(e.line, "деление на ноль")
-                if (e.op == "/") a / b else a % b
+                T.EOF -> break
             }
         }
     }
-
-    private fun flat(v: Any): List<Any> = if (v is Pt) listOf(v.x, v.y) else listOf(v)
-
-    private fun call(c: Call) {
-        val a = c.args.flatMap { flat(eval(it)) }
-        fun n(i: Int) = toInt(a[i], c.line, c.name)
-        fun need(k: Int) {
-            if (a.size != k) throw ScriptError(c.line, "${c.name}() ожидает аргументов: $k")
-        }
-        when (c.name) {
-            "click", "tap" -> { need(2); env.click(n(0), n(1)) }
-            "sleep", "wait" -> { need(1); env.sleep(n(0).toLong()) }
-            "swipe" -> { need(5); env.swipe(n(0), n(1), n(2), n(3), n(4).toLong()) }
-            "log" -> env.log(a.joinToString(" "))
-            "fps" -> {
-                need(1)
-                // 1-60 FPS: <=3 — старый режим (скриншоты), >3 — включение записи экрана
-                if (n(0) < 1 || n(0) > 60) {
-                    throw ScriptError(c.line, "fps: допустимо от 1 до 60 ФПС")
-                }
-                env.setShotRate(n(0))
-            }
-            "snap" -> { need(0); env.snap() }
-            "stop" -> throw StopSignal()
-            "break" -> throw (if (loopDepth > 0) BreakSignal() else StopSignal())
-            else -> throw ScriptError(c.line, "Неизвестная команда: ${c.name}")
-        }
-    }
-
-    private fun lookup(e: Var): Any = points[e.name] ?: colors[e.name] ?: vars[e.name] ?: when (e.name) {
-        "found" -> Pt(foundX, foundY)
-        "foundx" -> foundX
-        "foundy" -> foundY
-        "foundcolor" -> foundColor
-        "true" -> true
-        "false" -> false
-        else -> throw ScriptError(e.line, "Неизвестное имя: ${e.name}")
-    }
-
-    private fun eval(e: Expr): Any = when (e) {
-        is Num -> e.v
-        is Str -> e.s
-        is Var -> lookup(e)
-        is Not -> !toBool(eval(e.e), e.line)
-        is Bin -> when (e.op) {
-            "&&" -> toBool(eval(e.l), e.line) && toBool(eval(e.r), e.line)
-            "||" -> toBool(eval(e.l), e.line) || toBool(eval(e.r), e.line)
-            "==" -> same(eval(e.l), eval(e.r))
-            "<" -> cmp(e) < 0
-            ">" -> cmp(e) > 0
-            "<=" -> cmp(e) <= 0
-            ">=" -> cmp(e) >= 0
-            "+", "-", "*", "/", "%" -> arith(e)
-            else -> !same(eval(e.l), eval(e.r))
-        }
-        is Func -> func(e)
-    }
-
-    private fun func(f: Func): Any {
-        return when (f.name) {
-            "pixel" -> {
-                val a = f.args.flatMap { flat(eval(it)) }
-                if (a.size != 2) throw ScriptError(f.line, "pixel(x, y) ожидает точку или 2 числа")
-                env.pixel(toInt(a[0], f.line, "pixel"), toInt(a[1], f.line, "pixel"))
-            }
-            "random" -> randomFn(f)
-            "findcolor" -> findColorFn(f)
-            else -> throw ScriptError(f.line, "Неизвестная функция: ${f.name}")
-        }
-    }
-
-    // ---- findColor с логикой цветов ----
-
-    private fun isColorExpr(e: Expr): Boolean = when (e) {
-        is Str -> true
-        is Var -> colors.containsKey(e.name)
-        is Not -> isColorExpr(e.e)
-        is Bin -> (e.op == "&&" || e.op == "||") && isColorExpr(e.l) && isColorExpr(e.r)
-        else -> false
-    }
-
-    private fun leafColor(e: Expr): String? = when (e) {
-        is Str -> e.s.uppercase()
-        is Var -> colors[e.name]?.uppercase()
-        else -> null
-    }
-
-    private fun collect(e: Expr, out: MutableList<String>) {
-        if (e is Not) {
-            collect(e.e, out)
-        } else if (e is Bin) {
-            collect(e.l, out)
-            collect(e.r, out)
-        } else {
-            val c = leafColor(e) ?: throw ScriptError(e.line, "findColor: ожидался цвет")
-            if (!out.contains(c)) out.add(c)
-        }
-    }
-
-    private fun evalColor(e: Expr, list: List<String>, hits: Array<IntArray?>): CR {
-        if (e is Not) {
-            return CR(!evalColor(e.e, list, hits).ok, null, null)
-        }
-        if (e is Bin) {
-            val a = evalColor(e.l, list, hits)
-            if (e.op == "||") {
-                return if (a.ok) a else evalColor(e.r, list, hits)
-            }
-            if (!a.ok) return CR(false, null, null)
-            val b = evalColor(e.r, list, hits)
-            if (!b.ok) return CR(false, null, null)
-            return if (a.pos != null) a else CR(true, b.pos, b.col)
-        }
-        val c = leafColor(e) ?: throw ScriptError(e.line, "findColor: ожидался цвет")
-        val h = hits[list.indexOf(c)]
-        return CR(h != null, h, c)
-    }
-
-    private fun findColorFn(f: Func): Boolean {
-        var ci = 0
-        while (ci < f.args.size && isColorExpr(f.args[ci])) ci++
-        if (ci == 0) {
-            throw ScriptError(
-                f.line,
-                "findColor: сначала цвет или условие из цветов, например findColor(\"#FF0000\" || \"#00FF00\", левый, правый)"
-            )
-        }
-        val rest = f.args.subList(ci, f.args.size).flatMap { flat(eval(it)) }
-        if (rest.size != 4 && rest.size != 5) {
-            throw ScriptError(f.line, "findColor: после цветов нужна область (две точки или 4 числа) и необязательный допуск")
-        }
-        fun rn(i: Int) = toInt(rest[i], f.line, "findColor")
-        val tol = if (rest.size == 5) rn(4) else 10
-
-        var root: Expr = f.args[0]
-        for (k in 1 until ci) root = Bin(f.line, "||", root, f.args[k])
-
-        val list = ArrayList<String>()
-        collect(root, list)
-        val hits = try {
-            env.findAll(list, rn(0), rn(1), rn(2), rn(3), tol)
-        } catch (ex: IllegalArgumentException) {
-            throw ScriptError(f.line, "Неверный цвет в findColor, нужен вид \"#RRGGBB\"")
-        }
-        val res = evalColor(root, list, hits)
-        if (res.ok) {
-            val p = res.pos
-            if (p != null) {
-                foundX = p[0]
-                foundY = p[1]
-            }
-            val cc = res.col
-            if (cc != null) foundColor = cc
-        }
-        return res.ok
-    }
-
-    private val rnd = java.util.Random()
-
-    private fun between(a: Int, b: Int): Int {
-        val lo = minOf(a, b)
-        val hi = maxOf(a, b)
-        return lo + rnd.nextInt(hi - lo + 1)
-    }
-
-    private fun randomFn(f: Func): Any {
-        val a = f.args.flatMap { flat(eval(it)) }
-        fun n(i: Int) = toInt(a[i], f.line, "random")
-        return when (a.size) {
-            2 -> between(n(0), n(1))
-            4 -> Pt(between(n(0), n(2)), between(n(1), n(3)))
-            else -> throw ScriptError(
-                f.line,
-                "random: нужно 2 числа (число от a до b) или 4 числа / 2 точки (случайная точка в области)"
-            )
-        }
-    }
-
-    private fun cmp(e: Bin): Int =
-        toInt(eval(e.l), e.line, "сравнение").compareTo(toInt(eval(e.r), e.line, "сравнение"))
-
-    private fun same(a: Any, b: Any): Boolean =
-        if (a is String && b is String) a.equals(b, ignoreCase = true) else a == b
-
-    private fun toInt(v: Any, line: Int, name: String): Int =
-        v as? Int ?: throw ScriptError(line, "$name: ожидалось число")
-
-    private fun toBool(v: Any, line: Int): Boolean =
-        v as? Boolean ?: throw ScriptError(line, "Условие должно быть вида «да/нет»")
 }
