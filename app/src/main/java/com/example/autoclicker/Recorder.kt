@@ -258,7 +258,7 @@ class CaptureService : Service() {
             val m = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val data = intent.getParcelableExtra<Intent>("data")!!
             Recorder.start(this, m.getMediaProjection(intent.getIntExtra("code", 0), data)!!)
-            if (cancelled) {
+            if (Recorder.cancelled) {
                 Recorder.release()
                 stopSelf()
             }
