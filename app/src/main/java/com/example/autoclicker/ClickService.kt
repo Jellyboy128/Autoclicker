@@ -441,7 +441,7 @@ class ClickService : AccessibilityService(), Env {
         ui.postDelayed({
             Thread {
                 val bmp = try {
-                    screenshot()
+                    screenshot(false)
                 } catch (e: Exception) {
                     null
                 }
@@ -659,7 +659,12 @@ class ClickService : AccessibilityService(), Env {
     }
 
     override fun setShotRate(perSec: Int) {
-        shotIntervalMs = maxOf(350L, 1000L / perSec)
+        if (perSec <= 3) {
+            shotIntervalMs = maxOf(350L, 1000L / perSec)
+        } else {
+            if (!Recorder.ensure(this)) throw ScriptError(0, "fps: нет разрешения на запись экрана")
+            shotIntervalMs = 1000L / perSec
+        }
     }
 
     override fun pixel(x: Int, y: Int): String {
@@ -744,11 +749,16 @@ class ClickService : AccessibilityService(), Env {
 
     private fun frame(): Bitmap = snapBmp ?: screenshot()
 
-    private fun screenshot(): Bitmap {
+    private fun screenshot(useRecording: Boolean = shotIntervalMs < 300L): Bitmap {
         marks.hideForShot()
-        val wait = shotIntervalMs - (System.currentTimeMillis() - lastShotAt)
+        val interval = if (useRecording) shotIntervalMs else maxOf(350L, shotIntervalMs)
+        val wait = interval - (System.currentTimeMillis() - lastShotAt)
         if (wait > 0) Thread.sleep(wait)
         lastShotAt = System.currentTimeMillis()
+        if (useRecording) {
+            return Recorder.frame(this)
+                ?: throw ScriptError(0, "Запись экрана остановлена или не даёт кадры. Запустите скрипт заново")
+        }
         val latch = CountDownLatch(1)
         var result: Bitmap? = null
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
