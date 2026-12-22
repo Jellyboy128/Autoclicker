@@ -43,6 +43,11 @@ object Recorder {
     @Volatile
     private var waiting: CountDownLatch? = null
 
+    // Панель закрыли: даже если разрешение дадут позже, запись не нужна
+    @Volatile
+    var cancelled = false
+        private set
+
     private val handler by lazy {
         Handler(HandlerThread("capture").apply { start() }.looper)
     }
@@ -52,6 +57,7 @@ object Recorder {
 
     // Вызывать из потока скрипта: ждёт ответа пользователя
     fun ensure(ctx: Context): Boolean {
+        cancelled = false
         if (active()) return true
         val latch = CountDownLatch(1)
         waiting = latch
@@ -60,6 +66,11 @@ object Recorder {
         if (!active()) return false
         Thread.sleep(700) // ждём, пока окно разрешения исчезнет с экрана
         return true
+    }
+
+    fun cancel() {
+        cancelled = true
+        release()
     }
 
     fun answered() {
@@ -247,6 +258,10 @@ class CaptureService : Service() {
             val m = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val data = intent.getParcelableExtra<Intent>("data")!!
             Recorder.start(this, m.getMediaProjection(intent.getIntExtra("code", 0), data)!!)
+            if (cancelled) {
+                Recorder.release()
+                stopSelf()
+            }
         } catch (e: Exception) {
             Store.addLog(this, "Запись экрана не запустилась: ${e.message}")
             Recorder.release()
