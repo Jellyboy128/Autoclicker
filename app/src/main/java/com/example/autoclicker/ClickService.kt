@@ -647,7 +647,7 @@ class ClickService : AccessibilityService(), Env {
         val path = Path()
         path.moveTo(x.toFloat(), y.toFloat())
         marks.show(x, y, x, y, 0)
-        gesture(path, 50)
+        if (ShizukuMode.enabled(this)) shizuku(x, y, x, y, 10) else gesture(path, 50)
     }
 
     override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
@@ -655,7 +655,7 @@ class ClickService : AccessibilityService(), Env {
         path.moveTo(x1.toFloat(), y1.toFloat())
         path.lineTo(x2.toFloat(), y2.toFloat())
         marks.show(x1, y1, x2, y2, ms)
-        gesture(path, ms)
+        if (ShizukuMode.enabled(this)) shizuku(x1, y1, x2, y2, ms) else gesture(path, ms)
     }
 
     override fun sleep(ms: Long) {
@@ -766,6 +766,17 @@ class ClickService : AccessibilityService(), Env {
         latch.await(3, TimeUnit.SECONDS)
         return result
             ?: throw ScriptError(0, "Не удалось сделать скриншот (экран защищён или слишком частые запросы)")
+    }
+
+    private fun shizuku(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
+        snapBmp = null
+        try {
+            ShizukuMode.gesture(x1, y1, x2, y2, ms)
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Exception) {
+            throw ScriptError(0, "Shizuku: ${e.cause?.message ?: e.message}")
+        }
     }
 
     private fun gesture(path: Path, durationMs: Long) {
