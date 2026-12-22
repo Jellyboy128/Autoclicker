@@ -525,4 +525,196 @@ class Interpreter(private val env: Env) {
             "*" -> a * b
             else -> {
                 if (b == 0) throw ScriptError(e.line, "деление на ноль")
-                if (e.op =
+                if (e.op == "/") a / b else a % b
+            }
+        }
+    }
+
+    private fun flat(v: Any): List<Any> = if (v is Pt) listOf(v.x, v.y) else listOf(v)
+
+    private fun call(c: Call) {
+        val a = c.args.flatMap { flat(eval(it)) }
+        fun n(i: Int) = toInt(a[i], c.line, c.name)
+        fun need(k: Int) {
+            if (a.size != k) throw ScriptError(c.line, "${c.name}() ожидает аргументов: $k")
+        }
+        when (c.name) {
+            "click", "tap" -> { need(2); env.click(n(0), n(1)) }
+            "sleep", "wait" -> { need(1); env.sleep(n(0).toLong()) }
+            "swipe" -> { need(5); env.swipe(n(0), n(1), n(2), n(3), n(4).toLong()) }
+            "log" -> env.log(a.joinToString(" "))
+            "fps" -> {
+                need(1)
+                if (n(0) < 1 || n(0) > 3) {
+                    throw ScriptError(c.line, "fps: допустимо от 1 до 3 (скриншотов в секунду)")
+                }
+                env.setShotRate(n(0))
+            }
+            "snap" -> { need(0); env.snap() }
+            "stop" -> throw StopSignal()
+            "break" -> throw (if (loopDepth > 0) BreakSignal() else StopSignal())
+            else -> throw ScriptError(c.line, "Неизвестная команда: ${c.name}")
+        }
+    }
+
+    private fun lookup(e: Var): Any = points[e.name] ?: colors[e.name] ?: vars[e.name] ?: when (e.name) {
+        "found" -> Pt(foundX, foundY)
+        "foundx" -> foundX
+        "foundy" -> foundY
+        "foundcolor" -> foundColor
+        "true" -> true
+        "false" -> false
+        else -> throw ScriptError(e.line, "Неизвестное имя: ${e.name}")
+    }
+
+    private fun eval(e: Expr): Any = when (e) {
+        is Num -> e.v
+        is Str -> e.s
+        is Var -> lookup(e)
+        is Not -> !toBool(eval(e.e), e.line)
+        is Bin -> when (e.op) {
+            "&&" -> toBool(eval(e.l), e.line) && toBool(eval(e.r), e.line)
+            "||" -> toBool(eval(e.l), e.line) || toBool(eval(e.r), e.line)
+            "==" -> same(eval(e.l), eval(e.r))
+            "<" -> cmp(e) < 0
+            ">" -> cmp(e) > 0
+            "<=" -> cmp(e) <= 0
+            ">=" -> cmp(e) >= 0
+            "+", "-", "*", "/", "%" -> arith(e)
+            else -> !same(eval(e.l), eval(e.r))
+        }
+        is Func -> func(e)
+    }
+
+    private fun func(f: Func): Any {
+        return when (f.name) {
+            "pixel" -> {
+                val a = f.args.flatMap { flat(eval(it)) }
+                if (a.size != 2) throw ScriptError(f.line, "pixel(x, y) ожидает точку или 2 числа")
+                env.pixel(toInt(a[0], f.line, "pixel"), toInt(a[1], f.line, "pixel"))
+            }
+            "random" -> randomFn(f)
+            "findcolor" -> findColorFn(f)
+            else -> throw ScriptError(f.line, "Неизвестная функция: ${f.name}")
+        }
+    }
+
+    // ---- findColor с логикой цветов ----
+
+    private fun isColorExpr(e: Expr): Boolean = when (e) {
+        is Str -> true
+        is Var -> colors.containsKey(e.name)
+        is Not -> isColorExpr(e.e)
+        is Bin -> (e.op == "&&" || e.op == "||") && isColorExpr(e.l) && isColorExpr(e.r)
+        else -> false
+    }
+
+    private fun leafColor(e: Expr): String? = when (e) {
+        is Str -> e.s.uppercase()
+        is Var -> colors[e.name]?.uppercase()
+        else -> null
+    }
+
+    private fun collect(e: Expr, out: MutableList<String>) {
+        if (e is Not) {
+            collect(e.e, out)
+        } else if (e is Bin) {
+            collect(e.l, out)
+            collect(e.r, out)
+        } else {
+            val c = leafColor(e) ?: throw ScriptError(e.line, "findColor: ожидался цвет")
+            if (!out.contains(c)) out.add(c)
+        }
+    }
+
+    private fun evalColor(e: Expr, list: List<String>, hits: Array<IntArray?>): CR {
+        if (e is Not) {
+            return CR(!evalColor(e.e, list, hits).ok, null, null)
+        }
+        if (e is Bin) {
+            val a = evalColor(e.l, list, hits)
+            if (e.op == "||") {
+                return if (a.ok) a else evalColor(e.r, list, hits)
+            }
+            if (!a.ok) return CR(false, null, null)
+            val b = evalColor(e.r, list, hits)
+            if (!b.ok) return CR(false, null, null)
+            return if (a.pos != null) a else CR(true, b.pos, b.col)
+        }
+        val c = leafColor(e) ?: throw ScriptError(e.line, "findColor: ожидался цвет")
+        val h = hits[list.indexOf(c)]
+        return CR(h != null, h, c)
+    }
+
+    private fun findColorFn(f: Func): Boolean {
+        var ci = 0
+        while (ci < f.args.size && isColorExpr(f.args[ci])) ci++
+        if (ci == 0) {
+            throw ScriptError(
+                f.line,
+                "findColor: сначала цвет или условие из цветов, например findColor(\"#FF0000\" || \"#00FF00\", левый, правый)"
+            )
+        }
+        val rest = f.args.subList(ci, f.args.size).flatMap { flat(eval(it)) }
+        if (rest.size != 4 && rest.size != 5) {
+            throw ScriptError(f.line, "findColor: после цветов нужна область (две точки или 4 числа) и необязательный допуск")
+        }
+        fun rn(i: Int) = toInt(rest[i], f.line, "findColor")
+        val tol = if (rest.size == 5) rn(4) else 10
+
+        var root: Expr = f.args[0]
+        for (k in 1 until ci) root = Bin(f.line, "||", root, f.args[k])
+
+        val list = ArrayList<String>()
+        collect(root, list)
+        val hits = try {
+            env.findAll(list, rn(0), rn(1), rn(2), rn(3), tol)
+        } catch (ex: IllegalArgumentException) {
+            throw ScriptError(f.line, "Неверный цвет в findColor, нужен вид \"#RRGGBB\"")
+        }
+        val res = evalColor(root, list, hits)
+        if (res.ok) {
+            val p = res.pos
+            if (p != null) {
+                foundX = p[0]
+                foundY = p[1]
+            }
+            val cc = res.col
+            if (cc != null) foundColor = cc
+        }
+        return res.ok
+    }
+
+    private val rnd = java.util.Random()
+
+    private fun between(a: Int, b: Int): Int {
+        val lo = minOf(a, b)
+        val hi = maxOf(a, b)
+        return lo + rnd.nextInt(hi - lo + 1)
+    }
+
+    private fun randomFn(f: Func): Any {
+        val a = f.args.flatMap { flat(eval(it)) }
+        fun n(i: Int) = toInt(a[i], f.line, "random")
+        return when (a.size) {
+            2 -> between(n(0), n(1))
+            4 -> Pt(between(n(0), n(2)), between(n(1), n(3)))
+            else -> throw ScriptError(
+                f.line,
+                "random: нужно 2 числа (число от a до b) или 4 числа / 2 точки (случайная точка в области)"
+            )
+        }
+    }
+
+    private fun cmp(e: Bin): Int =
+        toInt(eval(e.l), e.line, "сравнение").compareTo(toInt(eval(e.r), e.line, "сравнение"))
+
+    private fun same(a: Any, b: Any): Boolean =
+        if (a is String && b is String) a.equals(b, ignoreCase = true) else a == b
+
+    private fun toInt(v: Any, line: Int, name: String): Int =
+        v as? Int ?: throw ScriptError(line, "$name: ожидалось число")
+
+    private fun toBool(v: Any, line: Int): Boolean =
+        v as? Boolean ?: throw ScriptError(line, "Условие должно быть вида «да/нет»")
+}
