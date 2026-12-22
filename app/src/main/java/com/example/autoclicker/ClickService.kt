@@ -607,4 +607,182 @@ class ClickService : AccessibilityService(), Env {
                 do {
                     interp.runOnce(prog)
                 } while (loopAll)
-                report("Скрипт заверш
+                report("Скрипт завершён")
+            } catch (e: StopSignal) {
+                report("Остановлено командой stop/break")
+            } catch (e: InterruptedException) {
+                report("Остановлено кнопкой")
+            } catch (e: ScriptError) {
+                fail("Ошибка, строка ${e.line}: ${e.message}")
+            } catch (e: Exception) {
+                fail("Сбой: ${e.message}")
+            } finally {
+                running = false
+                ui.post { updateToggle() }
+            }
+        }
+        worker = t
+        running = true
+        updateToggle()
+        t.start()
+    }
+
+    fun stopScript() {
+        worker?.interrupt()
+        worker = null
+    }
+
+    // ---- действия для интерпретатора ----
+
+    override fun click(x: Int, y: Int) {
+        val path = Path()
+        path.moveTo(x.toFloat(), y.toFloat())
+        marks.show(x, y, x, y, 0)
+        gesture(path, 50)
+    }
+
+    override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
+        val path = Path()
+        path.moveTo(x1.toFloat(), y1.toFloat())
+        path.lineTo(x2.toFloat(), y2.toFloat())
+        marks.show(x1, y1, x2, y2, ms)
+        gesture(path, ms)
+    }
+
+    override fun sleep(ms: Long) {
+        snapBmp = null
+        if (ms > 0) Thread.sleep(ms)
+    }
+
+    override fun log(msg: String) {
+        Store.addLog(this, msg)
+    }
+
+    override fun setShotRate(perSec: Int) {
+        shotIntervalMs = maxOf(350L, 1000L / perSec)
+    }
+
+    override fun pixel(x: Int, y: Int): String {
+        val b = frame()
+        if (x < 0 || y < 0 || x >= b.width || y >= b.height) {
+            throw ScriptError(0, "pixel($x, $y): точка вне экрана ${b.width}x${b.height}")
+        }
+        return String.format("#%06X", b.getPixel(x, y) and 0xFFFFFF)
+    }
+
+    override fun find(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray? {
+        val targets = colors.map { Color.parseColor(it) }
+        val b = frame()
+        val l = maxOf(0, minOf(x1, x2))
+        val t = maxOf(0, minOf(y1, y2))
+        val r = minOf(b.width - 1, maxOf(x1, x2))
+        val bt = minOf(b.height - 1, maxOf(y1, y2))
+        if (r < l || bt < t) return null
+        val w = r - l + 1
+        val h = bt - t + 1
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, l, t, w, h)
+        for (ci in targets.indices) {
+            val tr = Color.red(targets[ci])
+            val tg = Color.green(targets[ci])
+            val tb = Color.blue(targets[ci])
+            for (i in px.indices) {
+                val p = px[i]
+                if (abs(Color.red(p) - tr) <= tol &&
+                    abs(Color.green(p) - tg) <= tol &&
+                    abs(Color.blue(p) - tb) <= tol
+                ) {
+                    return intArrayOf(l + i % w, t + i / w, ci)
+                }
+            }
+        }
+        return null
+    }
+
+    override fun findAll(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Array<IntArray?> {
+        val targets = colors.map { Color.parseColor(it) }
+        val res = arrayOfNulls<IntArray>(targets.size)
+        val b = frame()
+        val l = maxOf(0, minOf(x1, x2))
+        val t = maxOf(0, minOf(y1, y2))
+        val r = minOf(b.width - 1, maxOf(x1, x2))
+        val bt = minOf(b.height - 1, maxOf(y1, y2))
+        if (r < l || bt < t) return res
+        val w = r - l + 1
+        val h = bt - t + 1
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, l, t, w, h)
+        var left = targets.size
+        for (i in px.indices) {
+            val p = px[i]
+            val pr = Color.red(p)
+            val pg = Color.green(p)
+            val pb = Color.blue(p)
+            for (ci in targets.indices) {
+                if (res[ci] != null) continue
+                val tc = targets[ci]
+                if (abs(pr - Color.red(tc)) <= tol &&
+                    abs(pg - Color.green(tc)) <= tol &&
+                    abs(pb - Color.blue(tc)) <= tol
+                ) {
+                    res[ci] = intArrayOf(l + i % w, t + i / w)
+                    left--
+                }
+            }
+            if (left == 0) break
+        }
+        return res
+    }
+
+    @Volatile
+    private var snapBmp: Bitmap? = null
+
+    override fun snap() {
+        snapBmp = null
+        snapBmp = screenshot()
+    }
+
+    private fun frame(): Bitmap = snapBmp ?: screenshot()
+
+    private fun screenshot(): Bitmap {
+        marks.hideForShot()
+        val wait = shotIntervalMs - (System.currentTimeMillis() - lastShotAt)
+        if (wait > 0) Thread.sleep(wait)
+        lastShotAt = System.currentTimeMillis()
+        val latch = CountDownLatch(1)
+        var result: Bitmap? = null
+        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(screenshot: ScreenshotResult) {
+                val hb = screenshot.hardwareBuffer
+                val hw = Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
+                result = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                hb.close()
+                latch.countDown()
+            }
+
+            override fun onFailure(errorCode: Int) {
+                latch.countDown()
+            }
+        })
+        latch.await(3, TimeUnit.SECONDS)
+        return result
+            ?: throw ScriptError(0, "Не удалось сделать скриншот (экран защищён или слишком частые запросы)")
+    }
+
+    private fun gesture(path: Path, durationMs: Long) {
+        snapBmp = null
+        val stroke = GestureDescription.StrokeDescription(path, 0, durationMs.coerceAtLeast(1))
+        val g = GestureDescription.Builder().addStroke(stroke).build()
+        val latch = CountDownLatch(1)
+        val ok = dispatchGesture(g, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                latch.countDown()
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                latch.countDown()
+            }
+        }, null)
+        if (ok) latch.await(durationMs + 1000, TimeUnit.MILLISECONDS)
+    }
+}
