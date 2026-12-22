@@ -97,6 +97,13 @@ class SettingsActivity : Activity() {
         title.textSize = 22f
         title.setTextColor(dark)
         header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val shizuku = android.widget.Switch(this)
+        shizuku.text = "Shizuku mode "
+        shizuku.textSize = 13f
+        shizuku.setTextColor(dark)
+        shizuku.isChecked = ShizukuMode.enabled(this)
+        shizuku.setOnClickListener { ShizukuMode.onSwitch(this, shizuku) }
+        header.addView(shizuku)
         header.addView(btn("← Назад") { finish() })
         root.addView(header)
 
