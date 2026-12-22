@@ -76,6 +76,7 @@ class ClickService : AccessibilityService(), Env {
 
     override fun onUnbind(intent: Intent?): Boolean {
         stopScript()
+        stopRecording()
         stopPicker()
         hidePanel()
         instance = null
@@ -228,6 +229,7 @@ class ClickService : AccessibilityService(), Env {
         pip.setOnClickListener { startPicker() }
         close.setOnClickListener {
             stopScript()
+            stopRecording()
             stopPicker()
             hidePanel()
         }
@@ -613,7 +615,9 @@ class ClickService : AccessibilityService(), Env {
             } catch (e: InterruptedException) {
                 report("Остановлено кнопкой")
             } catch (e: ScriptError) {
-                fail("Ошибка, строка ${e.line}: ${e.message}")
+                // Если скрипт уже остановили, окно ошибки не нужно
+                if (Thread.currentThread().isInterrupted) report("Остановлено кнопкой")
+                else fail("Ошибка, строка ${e.line}: ${e.message}")
             } catch (e: Exception) {
                 fail("Сбой: ${e.message}")
             } finally {
@@ -630,6 +634,11 @@ class ClickService : AccessibilityService(), Env {
     fun stopScript() {
         worker?.interrupt()
         worker = null
+    }
+
+    // Крестик на панели: выключаем запись экрана, чтобы она не висела в фоне
+    private fun stopRecording() {
+        Recorder.cancel() // службу с уведомлением остановит onStop в Recorder
     }
 
     // ---- действия для интерпретатора ----
