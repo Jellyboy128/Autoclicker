@@ -28,7 +28,7 @@ object ShizukuMode {
 
         HiddenApiBypass.addHiddenApiExemptions("Landroid/hardware/input/")
         val binder = ShizukuBinderWrapper(SystemServiceHelper.getSystemService("input"))
-        val input = Class.forName("android.hardware.input.IInputManager$Stub")
+        val input = Class.forName("android.hardware.input.IInputManager\$Stub")
             .getMethod("asInterface", IBinder::class.java).invoke(null, binder)!!
         val inject = Class.forName("android.hardware.input.IInputManager")
             .getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
