@@ -72,6 +72,14 @@ object Recorder {
         return b.width() to b.height()
     }
 
+    // Размер записи: не шире 1080 по короткой стороне, пропорции экрана сохраняются
+    private fun captureSize(ctx: Context): Pair<Int, Int> {
+        val (w, h) = screenSize(ctx)
+        val short = minOf(w, h)
+        if (short <= 1080) return w to h
+        return (w * 1080 / short) to (h * 1080 / short)
+    }
+
     private fun newReader(w: Int, h: Int): ImageReader {
         val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
         r.setOnImageAvailableListener({ src -> onFrame(src) }, handler)
@@ -98,7 +106,7 @@ object Recorder {
                 ctx.stopService(Intent(ctx, CaptureService::class.java))
             }
         }, handler)
-        val (w, h) = screenSize(ctx)
+        val (w, h) = captureSize(ctx)
         val r = newReader(w, h)
         reader = r
         display = p.createVirtualDisplay(
@@ -111,7 +119,7 @@ object Recorder {
     @Synchronized
     private fun resizeIfNeeded(ctx: Context) {
         val d = display ?: return
-        val (w, h) = screenSize(ctx)
+        val (w, h) = captureSize(ctx)
         if (w == width && h == height) return
         val old = reader
         latest?.close()
