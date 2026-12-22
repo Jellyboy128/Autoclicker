@@ -667,76 +667,56 @@ class ClickService : AccessibilityService(), Env {
         }
     }
 
+    // Кадр может быть меньше экрана (запись идёт в 1080p), а скрипт считает в пикселях экрана
+    private fun screen() =
+        (getSystemService(Context.WINDOW_SERVICE) as WindowManager).maximumWindowMetrics.bounds
+
     override fun pixel(x: Int, y: Int): String {
-        val b = frame()
-        if (x < 0 || y < 0 || x >= b.width || y >= b.height) {
-            throw ScriptError(0, "pixel($x, $y): точка вне экрана ${b.width}x${b.height}")
+        val bmp = frame()
+        val s = screen()
+        if (x < 0 || y < 0 || x >= s.width() || y >= s.height()) {
+            throw ScriptError(0, "pixel($x, $y): точка вне экрана ${s.width()}x${s.height()}")
         }
-        return String.format("#%06X", b.getPixel(x, y) and 0xFFFFFF)
+        val c = bmp.getPixel(x * bmp.width / s.width(), y * bmp.height / s.height())
+        return String.format("#%06X", c and 0xFFFFFF)
+    }
+
+    private fun search(bmp: Bitmap, color: Int, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray? {
+        val s = screen()
+        val sw = s.width()
+        val sh = s.height()
+        val l = maxOf(0, minOf(x1, x2))
+        val t = maxOf(0, minOf(y1, y2))
+        val r = minOf(sw - 1, maxOf(x1, x2))
+        val b = minOf(sh - 1, maxOf(y1, y2))
+        if (r < l || b < t) return null
+        val pos = ColorFinder.find(
+            bmp,
+            l * bmp.width / sw, t * bmp.height / sh,
+            r * bmp.width / sw, b * bmp.height / sh,
+            color, tol
+        )
+        if (pos < 0) return null
+        // середина найденного пикселя в координатах экрана, не выходя за область
+        val fx = ((pos % bmp.width + 0.5) * sw / bmp.width).toInt().coerceIn(l, r)
+        val fy = ((pos / bmp.width + 0.5) * sh / bmp.height).toInt().coerceIn(t, b)
+        return intArrayOf(fx, fy)
     }
 
     override fun find(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray? {
         val targets = colors.map { Color.parseColor(it) }
-        val b = frame()
-        val l = maxOf(0, minOf(x1, x2))
-        val t = maxOf(0, minOf(y1, y2))
-        val r = minOf(b.width - 1, maxOf(x1, x2))
-        val bt = minOf(b.height - 1, maxOf(y1, y2))
-        if (r < l || bt < t) return null
-        val w = r - l + 1
-        val h = bt - t + 1
-        val px = IntArray(w * h)
-        b.getPixels(px, 0, w, l, t, w, h)
+        val bmp = frame()
         for (ci in targets.indices) {
-            val tr = Color.red(targets[ci])
-            val tg = Color.green(targets[ci])
-            val tb = Color.blue(targets[ci])
-            for (i in px.indices) {
-                val p = px[i]
-                if (abs(Color.red(p) - tr) <= tol &&
-                    abs(Color.green(p) - tg) <= tol &&
-                    abs(Color.blue(p) - tb) <= tol
-                ) {
-                    return intArrayOf(l + i % w, t + i / w, ci)
-                }
-            }
+            val p = search(bmp, targets[ci], x1, y1, x2, y2, tol) ?: continue
+            return intArrayOf(p[0], p[1], ci)
         }
         return null
     }
 
     override fun findAll(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Array<IntArray?> {
         val targets = colors.map { Color.parseColor(it) }
-        val res = arrayOfNulls<IntArray>(targets.size)
-        val b = frame()
-        val l = maxOf(0, minOf(x1, x2))
-        val t = maxOf(0, minOf(y1, y2))
-        val r = minOf(b.width - 1, maxOf(x1, x2))
-        val bt = minOf(b.height - 1, maxOf(y1, y2))
-        if (r < l || bt < t) return res
-        val w = r - l + 1
-        val h = bt - t + 1
-        val px = IntArray(w * h)
-        b.getPixels(px, 0, w, l, t, w, h)
-        var left = targets.size
-        for (i in px.indices) {
-            val p = px[i]
-            val pr = Color.red(p)
-            val pg = Color.green(p)
-            val pb = Color.blue(p)
-            for (ci in targets.indices) {
-                if (res[ci] != null) continue
-                val tc = targets[ci]
-                if (abs(pr - Color.red(tc)) <= tol &&
-                    abs(pg - Color.green(tc)) <= tol &&
-                    abs(pb - Color.blue(tc)) <= tol
-                ) {
-                    res[ci] = intArrayOf(l + i % w, t + i / w)
-                    left--
-                }
-            }
-            if (left == 0) break
-        }
-        return res
+        val bmp = frame()
+        return Array(targets.size) { search(bmp, targets[it], x1, y1, x2, y2, tol) }
     }
 
     @Volatile
