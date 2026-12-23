@@ -1,5 +1,6 @@
 package com.example.autoclicker
 
+import rikka.shizuku.Shizuku
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -103,7 +104,19 @@ class SettingsActivity : Activity() {
         shizuku.setTextColor(dark)
         shizuku.isChecked = ShizukuMode.enabled(this)
         shizuku.setOnClickListener { ShizukuMode.onSwitch(this, shizuku) }
-        header.addView(shizuku)
+        val shizukuBox = LinearLayout(this)
+        shizukuBox.orientation = LinearLayout.VERTICAL
+        shizukuBox.gravity = Gravity.CENTER_HORIZONTAL
+        shizukuStatus = TextView(this)
+        shizukuStatus.textSize = 10f
+        shizukuBox.addView(shizukuStatus)
+        shizukuBox.addView(shizuku)
+        header.addView(shizukuBox)
+        updateShizukuStatus()
+        // Следим, когда Shizuku запустился, остановился или выдал доступ
+        Shizuku.addBinderReceivedListenerSticky(binderReceived)
+        Shizuku.addBinderDeadListener(binderDead)
+        Shizuku.addRequestPermissionResultListener(permissionResult)
         header.addView(btn("← Назад") { finish() })
         root.addView(header)
 
@@ -127,6 +140,29 @@ class SettingsActivity : Activity() {
 
         setContentView(scroll)
         selectTab(tab)
+    }
+
+    private lateinit var shizukuStatus: TextView
+    private val binderReceived = Shizuku.OnBinderReceivedListener { updateShizukuStatus() }
+    private val binderDead = Shizuku.OnBinderDeadListener { updateShizukuStatus() }
+    private val permissionResult = Shizuku.OnRequestPermissionResultListener { _, _ -> updateShizukuStatus() }
+
+    private fun updateShizukuStatus() {
+        val ok = ShizukuMode.active()
+        shizukuStatus.text = if (ok) "Shizuku активен" else "Shizuku не активен"
+        shizukuStatus.setTextColor(if (ok) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateShizukuStatus()
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeBinderReceivedListener(binderReceived)
+        Shizuku.removeBinderDeadListener(binderDead)
+        Shizuku.removeRequestPermissionResultListener(permissionResult)
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

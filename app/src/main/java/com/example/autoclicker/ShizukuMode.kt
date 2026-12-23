@@ -226,10 +226,22 @@ object ShizukuMode {
         Thread.sleep(5) // чтобы кнопку стоп всё ещё можно было нажать
     }
 
+    // Shizuku запущен и доступ уже выдан
+    fun active() = try {
+        Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+    } catch (e: Exception) {
+        false
+    }
+
     // Нажали на переключатель в настройках
     fun onSwitch(a: Activity, sw: Switch) {
         if (!sw.isChecked) {
             set(a, false)
+            return
+        }
+        // Уже подключён: включаем сразу, без инструкции
+        if (active()) {
+            set(a, true)
             return
         }
         sw.isChecked = false
