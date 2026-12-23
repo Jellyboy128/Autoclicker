@@ -99,7 +99,7 @@ object ShizukuMode {
     }
 
     private fun checkAccess() {
-        if (!Shizuku.pingBinder()) error("Shizuku не запущен (после перезагрузки телефона его надо запускать заново)")
+        if (!Shizuku.pingBinder()) error("Shizuku не запущен (откройте приложение Shizuku и проверьте, что он запущен)")
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) error("нет разрешения в Shizuku")
     }
 
@@ -177,7 +177,7 @@ object ShizukuMode {
     }
 
     fun gesture(c: Context, x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
-        if (!Shizuku.pingBinder()) error("Shizuku не запущен (после перезагрузки телефона его надо запускать заново)")
+        if (!Shizuku.pingBinder()) error("Shizuku не запущен (откройте приложение Shizuku и проверьте, что он запущен)")
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) error("нет разрешения в Shizuku")
         val s = merged(c)
         if (s != null) {
@@ -296,5 +296,5 @@ object ShizukuMode {
 4. В Shizuku в разделе запуска через компьютер нажмите «Посмотреть команду» и выполните её на ПК.
 
 ПОТОМ
-Нажмите «Подключить» и разрешите доступ. После перезагрузки телефона Shizuku нужно запускать заново. Спец. возможности Autoclicker тоже должны остаться включёнными."""
+Нажмите «Подключить» и разрешите доступ. Перезагружать телефон не нужно. Если после очередной перезагрузки Shizuku не запустился сам, запустите его в приложении Shizuku. Спец. возможности Autoclicker тоже должны остаться включёнными."""
 }
