@@ -621,6 +621,7 @@ class ClickService : AccessibilityService(), Env {
             } catch (e: Exception) {
                 fail("Сбой: ${e.message}")
             } finally {
+                ShizukuMode.release()
                 running = false
                 ui.post { updateToggle() }
             }
@@ -771,7 +772,7 @@ class ClickService : AccessibilityService(), Env {
     private fun shizuku(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
         snapBmp = null
         try {
-            ShizukuMode.gesture(x1, y1, x2, y2, ms)
+            ShizukuMode.gesture(this, x1, y1, x2, y2, ms)
         } catch (e: InterruptedException) {
             throw e
         } catch (e: Exception) {

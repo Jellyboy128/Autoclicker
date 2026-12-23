@@ -2,15 +2,24 @@ package com.example.autoclicker
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ComponentName
 import android.content.Context
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
+import android.os.Parcel
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.MotionEvent
 import android.widget.Switch
+import android.view.Surface
+import android.view.WindowManager
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.widget.Toast
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
@@ -22,9 +31,113 @@ object ShizukuMode {
     fun enabled(c: Context) = prefs(c).getBoolean("on", false)
     fun set(c: Context, v: Boolean) = prefs(c).edit().putBoolean("on", v).apply()
 
-    fun gesture(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
+    // ---- общий тачскрин: палец пользователя и палец скрипта вместе ----
+
+    @Volatile
+    private var service: IBinder? = null
+    private var mergeFailed = false
+
+    private fun connectService(c: Context): IBinder {
+        service?.let { if (it.pingBinder()) return it }
+        val latch = CountDownLatch(1)
+        val args = Shizuku.UserServiceArgs(ComponentName(c.packageName, TouchService::class.java.name))
+            .daemon(false)
+            .processNameSuffix("touch")
+            .version(1)
+        Shizuku.bindUserService(args, object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                service = binder
+                latch.countDown()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) {
+                service = null
+            }
+        })
+        latch.await(5, TimeUnit.SECONDS)
+        return service ?: error("служба Shizuku не запустилась")
+    }
+
+    private fun call(s: IBinder, code: Int, fill: (Parcel) -> Unit = {}): String? {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            fill(data)
+            s.transact(code, data, reply, 0)
+            return if (code == TouchService.START) reply.readString() else null
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    // Скрипт закончился: возвращаем экран системе
+    fun release() {
+        mergeFailed = false
+        val s = service ?: return
+        try {
+            call(s, TouchService.STOP)
+        } catch (e: Exception) {
+        }
+    }
+
+    // false = объединить не получилось, нажимаем старым способом
+    private fun mergedGesture(c: Context, x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): Boolean {
+        if (mergeFailed) return false
+        val s: IBinder
+        try {
+            s = connectService(c)
+            val err = call(s, TouchService.START)
+            if (!err.isNullOrEmpty()) error(err)
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Exception) {
+            mergeFailed = true
+            Store.addLog(c, "Shizuku: палец и скрипт одновременно не работают: ${e.message}")
+            return false
+        }
+
+        val display = c.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val size = c.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        val rotation = display.rotation
+        fun send(action: Int, x: Float, y: Float) {
+            val a = x / size.width()
+            val b = y / size.height()
+            // сенсор всегда считает в портретной ориентации
+            val (u, v) = when (rotation) {
+                Surface.ROTATION_90 -> Pair(1 - b, a)
+                Surface.ROTATION_180 -> Pair(1 - a, 1 - b)
+                Surface.ROTATION_270 -> Pair(b, 1 - a)
+                else -> Pair(a, b)
+            }
+            call(s, TouchService.FINGER) {
+                it.writeInt(action)
+                it.writeFloat(u.coerceIn(0f, 1f))
+                it.writeFloat(v.coerceIn(0f, 1f))
+            }
+        }
+
+        val down = SystemClock.uptimeMillis()
+        send(0, x1.toFloat(), y1.toFloat())
+        try {
+            while (true) {
+                val t = SystemClock.uptimeMillis() - down
+                if (t >= ms) break
+                Thread.sleep(minOf(8L, ms - t))
+                val k = ((SystemClock.uptimeMillis() - down).toFloat() / ms).coerceAtMost(1f)
+                send(1, x1 + (x2 - x1) * k, y1 + (y2 - y1) * k)
+            }
+        } finally {
+            send(2, x2.toFloat(), y2.toFloat())
+        }
+        Thread.sleep(5)
+        return true
+    }
+
+    fun gesture(c: Context, x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
         if (!Shizuku.pingBinder()) error("Shizuku не запущен (после перезагрузки телефона его надо запускать заново)")
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) error("нет разрешения в Shizuku")
+        if (mergedGesture(c, x1, y1, x2, y2, ms)) return
 
         HiddenApiBypass.addHiddenApiExemptions("Landroid/hardware/input/")
         val binder = ShizukuBinderWrapper(SystemServiceHelper.getSystemService("input"))
