@@ -46,6 +46,7 @@ class ClickService : AccessibilityService(), Env {
     private var quickList: View? = null
     private var errorView: View? = null
     private var quickClosedAt = 0L
+    private var lp0: WindowManager.LayoutParams? = null // позиция панели
     private var worker: Thread? = null
     private var lastShotAt = 0L
     private val marks by lazy { TouchMarks(this) }
@@ -218,6 +219,7 @@ class ClickService : AccessibilityService(), Env {
         updateToggle()
 
         toggle.setOnClickListener {
+            hideQuickList()
             if (running) {
                 toggle.performHapticFeedback(HapticFeedbackConstants.REJECT)
                 stopScript()
@@ -225,6 +227,30 @@ class ClickService : AccessibilityService(), Env {
                 startScript()
                 if (running) toggle.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             }
+        }
+        // Удержание старта: быстрое меню Shizuku mode
+        var held = false
+        val hold = Runnable {
+            if (!running && panel != null) {
+                held = true
+                toggle.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                showModeMenu(lp0!!.x, lp0!!.y)
+            }
+        }
+        toggle.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    held = false
+                    ui.postDelayed(hold, 1000)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    // палец ушёл с кнопки: удержание отменяется
+                    if (e.x < 0 || e.y < 0 || e.x > v.width || e.y > v.height) ui.removeCallbacks(hold)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> ui.removeCallbacks(hold)
+            }
+            // после удержания отпускание не должно запускать скрипт
+            held && e.actionMasked == MotionEvent.ACTION_UP
         }
         pip.setOnClickListener { startPicker() }
         close.setOnClickListener {
@@ -252,6 +278,7 @@ class ClickService : AccessibilityService(), Env {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         )
+        lp0 = lp
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = PanelPrefs.x(this, dp(16)).coerceIn(0, maxOf(0, dm.widthPixels - dp(60)))
         lp.y = PanelPrefs.y(this, dp(200)).coerceIn(0, maxOf(0, dm.heightPixels - dp(60)))
@@ -311,6 +338,79 @@ class ClickService : AccessibilityService(), Env {
         } catch (e: Exception) {
         }
         panel = null
+    }
+
+    // ---- быстрое меню режима ----
+
+    private fun showModeMenu(px: Int, py: Int) {
+        val wm = windowManager ?: return
+        hideQuickList()
+        val themed = android.view.ContextThemeWrapper(this, android.R.style.Theme_Material_Light)
+        val ok = ShizukuMode.active()
+
+        val box = LinearLayout(themed)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(14), dp(8), dp(14), dp(8))
+        val bg = GradientDrawable()
+        bg.setColor(Color.parseColor("#B3E5FC"))
+        bg.cornerRadius = dp(18).toFloat()
+        box.background = bg
+
+        val status = TextView(themed)
+        status.text = if (ok) "Shizuku активен" else "Shizuku не активен"
+        status.textSize = 11f
+        status.setTextColor(if (ok) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
+        box.addView(status)
+
+        val sw = android.widget.Switch(themed)
+        sw.text = "Shizuku mode"
+        sw.textSize = 15f
+        sw.setTextColor(Color.parseColor("#01579B"))
+        sw.isChecked = ShizukuMode.enabled(this)
+        sw.setOnClickListener {
+            if (sw.isChecked && !ShizukuMode.active()) {
+                sw.isChecked = false
+                Toast.makeText(this, "Shizuku не активен. Подключите его в настройках", Toast.LENGTH_LONG).show()
+            } else {
+                ShizukuMode.set(this, sw.isChecked)
+            }
+            wake()
+        }
+        box.addView(sw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)))
+
+        box.setOnTouchListener { _, e ->
+            if (e.action == MotionEvent.ACTION_OUTSIDE) hideQuickList()
+            true
+        }
+
+        // ниже панели, а если не влезает, то выше
+        val w = dp(210)
+        box.measure(
+            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val h = box.measuredHeight
+        val dm = resources.displayMetrics
+        val ph = panel?.height ?: dp(50)
+        val gap = dp(4)
+        var y = py + ph + gap
+        if (y + h > dm.heightPixels - dp(24)) y = maxOf(0, py - gap - h)
+
+        val lp = WindowManager.LayoutParams(
+            w,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = px.coerceIn(0, maxOf(0, dm.widthPixels - w))
+        lp.y = y
+        wm.addView(box, lp)
+        quickList = box // закрывается вместе со списком скриптов
+        wake()
     }
 
     // ---- быстрый список скриптов ----

@@ -112,6 +112,12 @@ class SettingsActivity : Activity() {
         shizukuBox.addView(shizukuStatus)
         shizukuBox.addView(shizuku)
         header.addView(shizukuBox)
+        // переключили из плавающей панели: обновляем галочку здесь
+        modeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            shizuku.isChecked = ShizukuMode.enabled(this)
+            updateShizukuStatus()
+        }
+        getSharedPreferences("shizuku", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(modeListener)
         updateShizukuStatus()
         // Следим, когда Shizuku запустился, остановился или выдал доступ
         Shizuku.addBinderReceivedListenerSticky(binderReceived)
@@ -143,6 +149,7 @@ class SettingsActivity : Activity() {
     }
 
     private lateinit var shizukuStatus: TextView
+    private var modeListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
     private val binderReceived = Shizuku.OnBinderReceivedListener { updateShizukuStatus() }
     private val binderDead = Shizuku.OnBinderDeadListener { updateShizukuStatus() }
     private val permissionResult = Shizuku.OnRequestPermissionResultListener { _, _ -> updateShizukuStatus() }
@@ -162,6 +169,7 @@ class SettingsActivity : Activity() {
         Shizuku.removeBinderReceivedListener(binderReceived)
         Shizuku.removeBinderDeadListener(binderDead)
         Shizuku.removeRequestPermissionResultListener(permissionResult)
+        getSharedPreferences("shizuku", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(modeListener)
         super.onDestroy()
     }
 
