@@ -17,7 +17,9 @@
 
 static std::mutex lock;
 static int phys = -1, virt = -1;
-static bool running = false, stopping = false, scriptDown = false, physDown = false;
+static const int SCRIPT_FINGERS = 10;
+static bool running = false, stopping = false, physDown = false;
+static int scriptMask = 0; // какие пальцы скрипта сейчас нажаты
 static int slotCount = 0, physSlot = 0, trackNext = 0;
 static input_absinfo ax, ay, at, ap, am;
 static bool hasPressure = false, hasMajor = false;
@@ -34,7 +36,7 @@ static void emit(int type, int code, int value) {
 }
 
 static void finishFrame() {
-    bool touch = physDown || scriptDown;
+    bool touch = physDown || scriptMask != 0;
     emit(EV_KEY, BTN_TOUCH, touch);
     emit(EV_KEY, BTN_TOOL_FINGER, touch);
     emit(EV_SYN, SYN_REPORT, 0);
@@ -87,7 +89,7 @@ static bool createVirtual() {
         if (c == ABS_MT_SLOT) {
             slotCount = s.absinfo.maximum + 1;
             physSlot = s.absinfo.value;
-            s.absinfo.maximum += 1; // лишний слот для скрипта
+            s.absinfo.maximum += SCRIPT_FINGERS; // слоты для пальцев скрипта
         }
         ioctl(virt, UI_SET_ABSBIT, c);
         if (ioctl(virt, UI_ABS_SETUP, &s) < 0) return false;
@@ -114,7 +116,8 @@ static void closeAll() {
         close(phys);
     }
     virt = phys = -1;
-    running = scriptDown = physDown = false;
+    running = physDown = false;
+    scriptMask = 0;
 }
 
 static void forward() {
@@ -126,7 +129,7 @@ static void forward() {
         // выключаемся только когда все пальцы подняты, чтобы касание не оборвалось
         bool fingers = false;
         for (bool a : active) fingers = fingers || a;
-        if (stopping && !fingers && !scriptDown) break;
+        if (stopping && !fingers && scriptMask == 0) break;
         if (n <= 0) continue;
 
         input_event e{};
@@ -195,6 +198,9 @@ static std::string startMerge() {
         closeAll();
         return err;
     }
+    // пока ждали, номер текущего слота мог измениться
+    input_absinfo cur{};
+    if (ioctl(phys, EVIOCGABS(ABS_MT_SLOT), &cur) == 0) physSlot = cur.value;
     active.assign(slotCount, false);
     running = true;
     stopping = false;
@@ -209,20 +215,20 @@ Java_com_example_autoclicker_TouchService_nativeStart(JNIEnv *env, jobject) {
 
 // action: 0 нажать, 1 двигать, 2 отпустить; u и v от 0 до 1 в портретной ориентации
 extern "C" JNIEXPORT void JNICALL
-Java_com_example_autoclicker_TouchService_nativeFinger(JNIEnv *, jobject, jint action, jfloat u, jfloat v) {
+Java_com_example_autoclicker_TouchService_nativeFinger(JNIEnv *, jobject, jint action, jint id, jfloat u, jfloat v) {
     std::lock_guard<std::mutex> g(lock);
-    if (!running) return;
-    emit(EV_ABS, ABS_MT_SLOT, slotCount);
+    if (!running || id < 0 || id >= SCRIPT_FINGERS) return;
+    emit(EV_ABS, ABS_MT_SLOT, slotCount + id);
     if (action == 0) {
         trackNext = (trackNext + 1) % 1000;
         emit(EV_ABS, ABS_MT_TRACKING_ID, at.maximum - trackNext);
         if (hasPressure) emit(EV_ABS, ABS_MT_PRESSURE, ap.maximum / 2 + 1);
         if (hasMajor) emit(EV_ABS, ABS_MT_TOUCH_MAJOR, am.maximum / 16 + 1);
-        scriptDown = true;
+        scriptMask |= 1 << id;
     }
     if (action == 2) {
         emit(EV_ABS, ABS_MT_TRACKING_ID, -1);
-        scriptDown = false;
+        scriptMask &= ~(1 << id);
     } else {
         emit(EV_ABS, ABS_MT_POSITION_X, ax.minimum + (int) (u * (ax.maximum - ax.minimum)));
         emit(EV_ABS, ABS_MT_POSITION_Y, ay.minimum + (int) (v * (ay.maximum - ay.minimum)));
