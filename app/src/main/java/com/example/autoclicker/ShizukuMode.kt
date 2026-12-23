@@ -43,7 +43,7 @@ object ShizukuMode {
         val args = Shizuku.UserServiceArgs(ComponentName(c.packageName, TouchService::class.java.name))
             .daemon(false)
             .processNameSuffix("touch")
-            .version(1)
+            .version(2)
         Shizuku.bindUserService(args, object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
                 service = binder
@@ -81,26 +81,41 @@ object ShizukuMode {
         }
     }
 
-    // false = объединить не получилось, нажимаем старым способом
-    private fun mergedGesture(c: Context, x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): Boolean {
-        if (mergeFailed) return false
-        val s: IBinder
+    // false = объединить экран с пальцем не получилось
+    private fun merged(c: Context): IBinder? {
+        if (mergeFailed) return null
         try {
-            s = connectService(c)
+            val s = connectService(c)
             val err = call(s, TouchService.START)
             if (!err.isNullOrEmpty()) error(err)
+            return s
         } catch (e: InterruptedException) {
             throw e
         } catch (e: Exception) {
             mergeFailed = true
             Store.addLog(c, "Shizuku: палец и скрипт одновременно не работают: ${e.message}")
-            return false
+            return null
         }
+    }
 
+    private fun checkAccess() {
+        if (!Shizuku.pingBinder()) error("Shizuku не запущен (после перезагрузки телефона его надо запускать заново)")
+        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) error("нет разрешения в Shizuku")
+    }
+
+    fun multi(c: Context, fingers: List<Finger>, total: Long, onStart: (Finger) -> Unit): Boolean {
+        checkAccess()
+        val s = merged(c) ?: return false
+        play(c, s, fingers, total, onStart)
+        return true
+    }
+
+    // Ведёт все пальцы по общей шкале времени
+    private fun play(c: Context, s: IBinder, fingers: List<Finger>, total: Long, onStart: (Finger) -> Unit) {
         val display = c.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         val size = c.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
         val rotation = display.rotation
-        fun send(action: Int, x: Float, y: Float) {
+        fun send(action: Int, id: Int, x: Float, y: Float) {
             val a = x / size.width()
             val b = y / size.height()
             // сенсор всегда считает в портретной ориентации
@@ -112,32 +127,63 @@ object ShizukuMode {
             }
             call(s, TouchService.FINGER) {
                 it.writeInt(action)
+                it.writeInt(id)
                 it.writeFloat(u.coerceIn(0f, 1f))
                 it.writeFloat(v.coerceIn(0f, 1f))
             }
         }
 
-        val down = SystemClock.uptimeMillis()
-        send(0, x1.toFloat(), y1.toFloat())
+        val waiting = ArrayList(fingers.sortedBy { it.start })
+        val active = arrayOfNulls<Finger>(10)
+        val began = LongArray(10)
+        val t0 = SystemClock.uptimeMillis()
         try {
             while (true) {
-                val t = SystemClock.uptimeMillis() - down
-                if (t >= ms) break
-                Thread.sleep(minOf(8L, ms - t))
-                val k = ((SystemClock.uptimeMillis() - down).toFloat() / ms).coerceAtMost(1f)
-                send(1, x1 + (x2 - x1) * k, y1 + (y2 - y1) * k)
+                val now = SystemClock.uptimeMillis() - t0
+                // сначала отпускаем и двигаем, потом нажимаем новые
+                for (i in active.indices) {
+                    val f = active[i] ?: continue
+                    val k = ((now - began[i]).toFloat() / f.ms).coerceAtMost(1f)
+                    val x = f.x1 + (f.x2 - f.x1) * k
+                    val y = f.y1 + (f.y2 - f.y1) * k
+                    if (k >= 1f) {
+                        if (f.x1 != f.x2 || f.y1 != f.y2) send(1, i, x, y)
+                        send(2, i, x, y)
+                        active[i] = null
+                    } else {
+                        send(1, i, x, y)
+                    }
+                }
+                while (waiting.isNotEmpty() && waiting[0].start <= now) {
+                    val i = active.indexOfFirst { it == null }
+                    if (i < 0) error("не больше 10 пальцев одновременно")
+                    val f = waiting.removeAt(0)
+                    onStart(f)
+                    send(0, i, f.x1.toFloat(), f.y1.toFloat())
+                    active[i] = f
+                    began[i] = now
+                }
+                if (waiting.isEmpty() && active.all { it == null } && now >= total) break
+                Thread.sleep(if (active.any { it != null }) 8L else 2L)
             }
         } finally {
-            send(2, x2.toFloat(), y2.toFloat())
+            // остановили посреди жеста: поднимаем все пальцы
+            for (i in active.indices) {
+                val f = active[i] ?: continue
+                send(2, i, f.x2.toFloat(), f.y2.toFloat())
+            }
         }
         Thread.sleep(5)
-        return true
     }
 
     fun gesture(c: Context, x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
         if (!Shizuku.pingBinder()) error("Shizuku не запущен (после перезагрузки телефона его надо запускать заново)")
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) error("нет разрешения в Shizuku")
-        if (mergedGesture(c, x1, y1, x2, y2, ms)) return
+        val s = merged(c)
+        if (s != null) {
+            play(c, s, listOf(Finger(0, x1, y1, x2, y2, maxOf(1L, ms))), ms) {}
+            return
+        }
 
         HiddenApiBypass.addHiddenApiExemptions("Landroid/hardware/input/")
         val binder = ShizukuBinderWrapper(SystemServiceHelper.getSystemService("input"))

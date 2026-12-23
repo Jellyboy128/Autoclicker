@@ -7,7 +7,7 @@ import kotlin.system.exitProcess
 // Запускается Shizuku в отдельном процессе с правами shell
 class TouchService : Binder() {
     private external fun nativeStart(): String
-    private external fun nativeFinger(action: Int, u: Float, v: Float)
+    private external fun nativeFinger(action: Int, id: Int, u: Float, v: Float)
     private external fun nativeStop()
 
     init {
@@ -17,7 +17,7 @@ class TouchService : Binder() {
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
         when (code) {
             START -> reply?.writeString(nativeStart())
-            FINGER -> nativeFinger(data.readInt(), data.readFloat(), data.readFloat())
+            FINGER -> nativeFinger(data.readInt(), data.readInt(), data.readFloat(), data.readFloat())
             STOP -> nativeStop()
             DESTROY -> exitProcess(0)
             else -> return super.onTransact(code, data, reply, flags)

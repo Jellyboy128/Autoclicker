@@ -4,7 +4,11 @@ class ScriptError(var line: Int, message: String) : Exception(message)
 class StopSignal : RuntimeException(null, null, false, false)
 class BreakSignal : RuntimeException(null, null, false, false)
 
+// один палец внутри Multitap: когда начать (мс), откуда, куда и сколько держать
+class Finger(val start: Long, val x1: Int, val y1: Int, val x2: Int, val y2: Int, val ms: Long)
+
 interface Env {
+    fun multi(fingers: List<Finger>, totalMs: Long)
     fun click(x: Int, y: Int)
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long)
     fun sleep(ms: Long)
@@ -94,6 +98,7 @@ class Call(line: Int, val name: String, val args: List<Expr>) : Stmt(line)
 class Repeat(line: Int, val count: Expr?, val body: List<Stmt>) : Stmt(line)
 class While(line: Int, val cond: Expr, val body: List<Stmt>) : Stmt(line)
 class If(line: Int, val cond: Expr, val then: List<Stmt>, val els: List<Stmt>) : Stmt(line)
+class Multi(line: Int, val body: List<Call>) : Stmt(line)
 class PointDef(line: Int, val name: String, val x: Expr, val y: Expr) : Stmt(line)
 class ColorDef(line: Int, val name: String, val value: Expr) : Stmt(line)
 class SetStmt(line: Int, val name: String, val value: Expr) : Stmt(line)
@@ -133,7 +138,7 @@ class Parser(private val toks: List<Tok>) {
     private val knownFuncs = setOf("pixel", "findcolor", "random")
     private val allNames = listOf(
         "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "stop", "break",
-        "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "random"
+        "Multitap", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "random"
     )
 
     private fun show(t: Tok): String = if (t.type == T.EOF) "конец скрипта" else "«${t.text}»"
@@ -234,6 +239,24 @@ class Parser(private val toks: List<Tok>) {
         return args
     }
 
+    private fun parseMulti(t: Tok): Stmt {
+        if (!isSym("{")) throw ScriptError(t.line, "После «Multitap» нужна «{»")
+        val openLine = next().line
+        val allowed = setOf("click", "tap", "swipe", "sleep", "wait")
+        val out = ArrayList<Call>()
+        while (!isSym("}")) {
+            val w = peek()
+            if (w.type == T.EOF) throw ScriptError(openLine, "Не закрыта «{» у Multitap")
+            if (w.type == T.IDENT && w.text.lowercase() !in allowed) {
+                throw ScriptError(w.line, "Внутри Multitap нельзя использовать «${w.text}». Можно только click, tap, swipe, sleep и wait")
+            }
+            out.add(parseStmt() as Call)
+        }
+        next()
+        if (isSym(";")) next()
+        return Multi(t.line, out)
+    }
+
     private fun parseStmt(): Stmt {
         val t = next()
         if (t.type == T.EOF) throw ScriptError(t.line, "Неожиданный конец скрипта")
@@ -268,6 +291,7 @@ class Parser(private val toks: List<Tok>) {
                 }
                 If(t.line, c, th, el)
             }
+            "multitap" -> parseMulti(t)
             "point" -> {
                 expectSym("(")
                 val nt = next()
@@ -443,6 +467,7 @@ class Interpreter(private val env: Env) {
         try {
             when (s) {
                 is Call -> call(s)
+                is Multi -> multi(s)
                 is PointDef -> {
                     points[s.name] = Pt(toInt(eval(s.x), s.line, "point"), toInt(eval(s.y), s.line, "point"))
                 }
@@ -531,6 +556,25 @@ class Interpreter(private val env: Env) {
     }
 
     private fun flat(v: Any): List<Any> = if (v is Pt) listOf(v.x, v.y) else listOf(v)
+
+    // Собираем все действия блока и отдаём разом; sleep сдвигает начало следующих
+    private fun multi(m: Multi) {
+        val list = ArrayList<Finger>()
+        var at = 0L
+        for (c in m.body) {
+            val a = c.args.flatMap { flat(eval(it)) }
+            fun n(i: Int) = toInt(a[i], c.line, c.name)
+            fun need(k: Int) {
+                if (a.size != k) throw ScriptError(c.line, "${c.name}() ожидает аргументов: $k")
+            }
+            when (c.name) {
+                "click", "tap" -> { need(2); list.add(Finger(at, n(0), n(1), n(0), n(1), 10L)) }
+                "swipe" -> { need(5); list.add(Finger(at, n(0), n(1), n(2), n(3), maxOf(1, n(4)).toLong())) }
+                else -> { need(1); at += maxOf(0, n(0)) }
+            }
+        }
+        env.multi(list, at)
+    }
 
     private fun call(c: Call) {
         val a = c.args.flatMap { flat(eval(it)) }

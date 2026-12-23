@@ -41,7 +41,7 @@ object Highlighter {
     private val cComment = Color.parseColor("#90A4AE")
     private val cSpecial = Color.parseColor("#C2185B")
 
-    private val keywords = setOf("if", "else", "repeat", "forever", "point", "color", "while", "set")
+    private val keywords = setOf("if", "else", "repeat", "forever", "point", "color", "while", "set", "multitap")
     private val commands = setOf(
         "click", "tap", "sleep", "wait", "swipe", "log", "stop", "break", "fps", "pixel", "findcolor", "random", "snap"
     )

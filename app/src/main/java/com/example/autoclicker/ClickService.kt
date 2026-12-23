@@ -602,6 +602,7 @@ class ClickService : AccessibilityService(), Env {
         }
         val loopAll = Store.loop(this)
         shotIntervalMs = 350L
+        multiWarned = false
         val t = Thread {
             try {
                 val interp = Interpreter(this@ClickService)
@@ -657,6 +658,30 @@ class ClickService : AccessibilityService(), Env {
         path.lineTo(x2.toFloat(), y2.toFloat())
         marks.show(x1, y1, x2, y2, ms)
         if (ShizukuMode.enabled(this)) shizuku(x1, y1, x2, y2, ms) else gesture(path, ms)
+    }
+
+    private var multiWarned = false
+
+    override fun multi(fingers: List<Finger>, totalMs: Long) {
+        snapBmp = null
+        val total = maxOf(totalMs, fingers.maxOfOrNull { it.start + it.ms } ?: 0L)
+        var reason = "включите Shizuku mode в настройках"
+        if (ShizukuMode.enabled(this)) {
+            try {
+                if (ShizukuMode.multi(this, fingers, total) { marks.show(it.x1, it.y1, it.x2, it.y2, it.ms) }) return
+                reason = "не удалось получить доступ к сенсору"
+            } catch (e: InterruptedException) {
+                throw e
+            } catch (e: Exception) {
+                throw ScriptError(0, "Multitap: ${e.cause?.message ?: e.message}")
+            }
+        }
+        if (!multiWarned) {
+            multiWarned = true
+            report("Команда Multitap недоступна: $reason")
+        }
+        // блок пропускаем, но время выдерживаем, чтобы цикл не крутился вхолостую
+        Thread.sleep(maxOf(10L, total))
     }
 
     override fun sleep(ms: Long) {
