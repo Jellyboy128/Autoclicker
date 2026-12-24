@@ -7,7 +7,16 @@ class BreakSignal : RuntimeException(null, null, false, false)
 // один палец внутри Multitap: когда начать (мс), откуда, куда и сколько держать
 class Finger(val start: Long, val x1: Int, val y1: Int, val x2: Int, val y2: Int, val ms: Long)
 
+// палец, который остаётся на экране, пока выполняется Combo
+interface Pen {
+    fun move(x: Int, y: Int, ms: Long)
+}
+
+class Job(val start: Long, val x: Int, val y: Int, val run: (Pen) -> Unit)
+
 interface Env {
+    fun combo(job: Job)
+    fun combos(jobs: List<Job>, totalMs: Long)
     fun multi(fingers: List<Finger>, totalMs: Long)
     fun click(x: Int, y: Int)
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long)
@@ -98,7 +107,8 @@ class Call(line: Int, val name: String, val args: List<Expr>) : Stmt(line)
 class Repeat(line: Int, val count: Expr?, val body: List<Stmt>) : Stmt(line)
 class While(line: Int, val cond: Expr, val body: List<Stmt>) : Stmt(line)
 class If(line: Int, val cond: Expr, val then: List<Stmt>, val els: List<Stmt>) : Stmt(line)
-class Multi(line: Int, val body: List<Call>) : Stmt(line)
+class Multi(line: Int, val body: List<Stmt>) : Stmt(line)
+class Combo(line: Int, val args: List<Expr>, val body: List<Stmt>) : Stmt(line)
 class PointDef(line: Int, val name: String, val x: Expr, val y: Expr) : Stmt(line)
 class ColorDef(line: Int, val name: String, val value: Expr) : Stmt(line)
 class SetStmt(line: Int, val name: String, val value: Expr) : Stmt(line)
@@ -107,6 +117,7 @@ class Parser(private val toks: List<Tok>) {
     private var p = 0
     private var depth = 0
     private var header = true
+    private var inCombo = false
 
     private fun peek(): Tok = toks[p]
     private fun next(): Tok {
@@ -138,7 +149,7 @@ class Parser(private val toks: List<Tok>) {
     private val knownFuncs = setOf("pixel", "findcolor", "random")
     private val allNames = listOf(
         "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "stop", "break",
-        "Multitap", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "random"
+        "Multitap", "Combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "random"
     )
 
     private fun show(t: Tok): String = if (t.type == T.EOF) "конец скрипта" else "«${t.text}»"
@@ -242,15 +253,15 @@ class Parser(private val toks: List<Tok>) {
     private fun parseMulti(t: Tok): Stmt {
         if (!isSym("{")) throw ScriptError(t.line, "После «Multitap» нужна «{»")
         val openLine = next().line
-        val allowed = setOf("click", "tap", "swipe", "sleep", "wait")
-        val out = ArrayList<Call>()
+        val allowed = setOf("click", "tap", "swipe", "sleep", "wait", "combo")
+        val out = ArrayList<Stmt>()
         while (!isSym("}")) {
             val w = peek()
             if (w.type == T.EOF) throw ScriptError(openLine, "Не закрыта «{» у Multitap")
             if (w.type == T.IDENT && w.text.lowercase() !in allowed) {
-                throw ScriptError(w.line, "Внутри Multitap нельзя использовать «${w.text}». Можно только click, tap, swipe, sleep и wait")
+                throw ScriptError(w.line, "Внутри Multitap нельзя использовать «${w.text}». Можно только Combo, click, tap, swipe, sleep и wait")
             }
-            out.add(parseStmt() as Call)
+            out.add(parseStmt())
         }
         next()
         if (isSym(";")) next()
@@ -261,7 +272,20 @@ class Parser(private val toks: List<Tok>) {
         val t = next()
         if (t.type == T.EOF) throw ScriptError(t.line, "Неожиданный конец скрипта")
         if (t.type != T.IDENT) throw ScriptError(t.line, strayMsg(t))
+        val banned = setOf("click", "tap", "repeat", "while", "multitap", "combo", "snap", "fps")
+        if (inCombo && t.text.lowercase() in banned) {
+            throw ScriptError(t.line, "Внутри Combo нельзя использовать «${t.text}»")
+        }
         return when (t.text.lowercase()) {
+            "combo" -> {
+                expectSym("(")
+                val args = parseArgs()
+                inCombo = true
+                val body = parseBlock()
+                inCombo = false
+                if (isSym(";")) next()
+                Combo(t.line, args, body)
+            }
             "repeat" -> {
                 expectSym("(")
                 val count: Expr? = if (isWord("forever")) {
@@ -440,16 +464,20 @@ class Parser(private val toks: List<Tok>) {
     }
 }
 
-class Interpreter(private val env: Env) {
+class Interpreter(
+    private val env: Env,
+    // имена общие для всех Combo, а found у каждого свой
+    private val points: MutableMap<String, Pt> = java.util.concurrent.ConcurrentHashMap(),
+    private val colors: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap(),
+    private val vars: MutableMap<String, Any> = java.util.concurrent.ConcurrentHashMap()
+) {
+    private var pen: Pen? = null
     private class CR(val ok: Boolean, val pos: IntArray?, val col: String?)
 
     private var loopDepth = 0
     private var foundX = -1
     private var foundY = -1
     private var foundColor = ""
-    private val points = HashMap<String, Pt>()
-    private val colors = HashMap<String, String>()
-    private val vars = HashMap<String, Any>()
     private val reserved = setOf("found", "foundx", "foundy", "foundcolor", "true", "false", "forever")
 
     fun runOnce(prog: List<Stmt>) {
@@ -468,6 +496,7 @@ class Interpreter(private val env: Env) {
             when (s) {
                 is Call -> call(s)
                 is Multi -> multi(s)
+                is Combo -> env.combo(job(s, 0L))
                 is PointDef -> {
                     points[s.name] = Pt(toInt(eval(s.x), s.line, "point"), toInt(eval(s.y), s.line, "point"))
                 }
@@ -525,18 +554,21 @@ class Interpreter(private val env: Env) {
 
     private fun assign(name: String, v: Any, line: Int) {
         if (name in reserved) throw ScriptError(line, "set: имя «$name» занято, выберите другое")
-        points.remove(name)
-        colors.remove(name)
-        vars.remove(name)
+        synchronized(points) { store(name, v, line) }
+    }
+
+    private fun store(name: String, v: Any, line: Int) {
         when (v) {
-            is Pt -> points[name] = v
+            is Pt -> { points[name] = v; colors.remove(name); vars.remove(name) }
             is String -> {
                 if (!Regex("#[0-9a-fA-F]{6}").matches(v)) {
                     throw ScriptError(line, "set: строка должна быть цветом вида \"#RRGGBB\"")
                 }
                 colors[name] = v
+                points.remove(name)
+                vars.remove(name)
             }
-            is Int, is Boolean -> vars[name] = v
+            is Int, is Boolean -> { vars[name] = v; points.remove(name); colors.remove(name) }
             else -> throw ScriptError(line, "set: это значение нельзя сохранить")
         }
     }
@@ -560,8 +592,11 @@ class Interpreter(private val env: Env) {
     // Собираем все действия блока и отдаём разом; sleep сдвигает начало следующих
     private fun multi(m: Multi) {
         val list = ArrayList<Finger>()
+        val jobs = ArrayList<Job>()
         var at = 0L
         for (c in m.body) {
+            if (c is Combo) { jobs.add(job(c, at)); continue }
+            c as Call
             val a = c.args.flatMap { flat(eval(it)) }
             fun n(i: Int) = toInt(a[i], c.line, c.name)
             fun need(k: Int) {
@@ -573,7 +608,32 @@ class Interpreter(private val env: Env) {
                 else -> { need(1); at += maxOf(0, n(0)) }
             }
         }
-        env.multi(list, at)
+        if (jobs.isEmpty()) {
+            env.multi(list, at)
+            return
+        }
+        // рядом есть Combo: обычные касания идут вместе с ними
+        for (g in list) jobs.add(Job(g.start, g.x1, g.y1) { p ->
+            if (g.x1 == g.x2 && g.y1 == g.y2) Thread.sleep(g.ms) else p.move(g.x2, g.y2, g.ms)
+        })
+        env.combos(jobs, at)
+    }
+
+    private fun job(c: Combo, start: Long): Job {
+        val a = c.args.flatMap { flat(eval(it)) }
+        if (a.size != 2) throw ScriptError(c.line, "Combo() ожидает точку или 2 числа")
+        val child = Interpreter(env, points, colors, vars)
+        child.foundX = foundX
+        child.foundY = foundY
+        child.foundColor = foundColor
+        return Job(start, toInt(a[0], c.line, "Combo"), toInt(a[1], c.line, "Combo")) { p ->
+            child.pen = p
+            try {
+                child.exec(c.body)
+            } catch (b: BreakSignal) {
+                // break завершает только этот Combo
+            }
+        }
     }
 
     private fun call(c: Call) {
@@ -585,7 +645,16 @@ class Interpreter(private val env: Env) {
         when (c.name) {
             "click", "tap" -> { need(2); env.click(n(0), n(1)) }
             "sleep", "wait" -> { need(1); env.sleep(n(0).toLong()) }
-            "swipe" -> { need(5); env.swipe(n(0), n(1), n(2), n(3), n(4).toLong()) }
+            "swipe" -> {
+                val p = pen
+                if (p == null) {
+                    need(5)
+                    env.swipe(n(0), n(1), n(2), n(3), n(4).toLong())
+                } else {
+                    need(3)
+                    p.move(n(0), n(1), maxOf(1, n(2)).toLong())
+                }
+            }
             "log" -> env.log(a.joinToString(" "))
             "fps" -> {
                 need(1)
@@ -596,12 +665,14 @@ class Interpreter(private val env: Env) {
             }
             "snap" -> { need(0); env.snap() }
             "stop" -> throw StopSignal()
-            "break" -> throw (if (loopDepth > 0) BreakSignal() else StopSignal())
+            "break" -> throw (if (loopDepth > 0 || pen != null) BreakSignal() else StopSignal())
             else -> throw ScriptError(c.line, "Неизвестная команда: ${c.name}")
         }
     }
 
-    private fun lookup(e: Var): Any = points[e.name] ?: colors[e.name] ?: vars[e.name] ?: when (e.name) {
+    private fun lookup(e: Var): Any = synchronized(points) { find(e) }
+
+    private fun find(e: Var): Any = points[e.name] ?: colors[e.name] ?: vars[e.name] ?: when (e.name) {
         "found" -> Pt(foundX, foundY)
         "foundx" -> foundX
         "foundy" -> foundY

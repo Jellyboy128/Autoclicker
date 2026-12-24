@@ -110,12 +110,17 @@ object ShizukuMode {
         return true
     }
 
-    // Ведёт все пальцы по общей шкале времени
-    private fun play(c: Context, s: IBinder, fingers: List<Finger>, total: Long, onStart: (Finger) -> Unit) {
+    // null = объединить экран с пальцем не получилось
+    fun sender(c: Context): ((Int, Int, Float, Float) -> Unit)? {
+        checkAccess()
+        return merged(c)?.let { touch(c, it) }
+    }
+
+    private fun touch(c: Context, s: IBinder): (Int, Int, Float, Float) -> Unit {
         val display = c.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         val size = c.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
         val rotation = display.rotation
-        fun send(action: Int, id: Int, x: Float, y: Float) {
+        return { action, id, x, y ->
             val a = x / size.width()
             val b = y / size.height()
             // сенсор всегда считает в портретной ориентации
@@ -132,6 +137,11 @@ object ShizukuMode {
                 it.writeFloat(v.coerceIn(0f, 1f))
             }
         }
+    }
+
+    // Ведёт все пальцы по общей шкале времени
+    private fun play(c: Context, s: IBinder, fingers: List<Finger>, total: Long, onStart: (Finger) -> Unit) {
+        val send = touch(c, s)
 
         val waiting = ArrayList(fingers.sortedBy { it.start })
         val active = arrayOfNulls<Finger>(10)

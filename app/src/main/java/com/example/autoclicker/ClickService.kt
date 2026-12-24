@@ -784,9 +784,204 @@ class ClickService : AccessibilityService(), Env {
         Thread.sleep(maxOf(10L, total))
     }
 
+    // одиночный Combo: через Shizuku, а без него через спец. возможности
+    override fun combo(job: Job) {
+        snapBmp = null
+        val shizukuReady = try {
+            ShizukuMode.enabled(this) && ShizukuMode.sender(this) != null
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Exception) {
+            throw ScriptError(0, "Combo: ${e.cause?.message ?: e.message}")
+        }
+        if (shizukuReady) combos(listOf(job), 0L) else accessibilityCombo(job)
+    }
+
+    // Палец ведём кусками: каждый следующий продолжает предыдущий, не отрываясь от экрана
+    private fun accessibilityCombo(job: Job) {
+        var x = job.x.coerceAtLeast(0)
+        var y = job.y.coerceAtLeast(0)
+        var stroke: GestureDescription.StrokeDescription? = null
+        var lost = false
+
+        // false = система прервала касание
+        fun part(x2: Int, y2: Int, ms: Long, keep: Boolean): Boolean {
+            val path = Path()
+            path.moveTo(x.toFloat(), y.toFloat())
+            if (x2 != x || y2 != y) path.lineTo(x2.toFloat(), y2.toFloat())
+            val next = stroke?.continueStroke(path, 0, ms, keep)
+                ?: GestureDescription.StrokeDescription(path, 0, ms, keep)
+            val latch = CountDownLatch(1)
+            var done = false
+            val sent = dispatchGesture(
+                GestureDescription.Builder().addStroke(next).build(),
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        done = true
+                        latch.countDown()
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        latch.countDown()
+                    }
+                }, null
+            )
+            // дожидаемся конца куска даже после Стоп, иначе палец не получится отпустить
+            var stopped = false
+            if (sent) while (true) {
+                try {
+                    latch.await(ms + 1000, TimeUnit.MILLISECONDS)
+                    break
+                } catch (e: InterruptedException) {
+                    stopped = true
+                }
+            }
+            if (stopped) Thread.currentThread().interrupt()
+            stroke = next
+            x = x2
+            y = y2
+            return done
+        }
+
+        fun go(x2: Int, y2: Int, ms: Long) {
+            if (!part(x2, y2, ms, true)) {
+                lost = true
+                throw ScriptError(0, "Combo: касание прервано (например, вы дотронулись до экрана)")
+            }
+            if (Thread.interrupted()) throw InterruptedException()
+        }
+
+        try {
+            marks.show(x, y, x, y, 0)
+            go(x, y, 10)
+            job.run(object : Pen {
+                override fun move(x2: Int, y2: Int, ms: Long) {
+                    val x1 = x
+                    val y1 = y
+                    val tx = x2.coerceAtLeast(0)
+                    val ty = y2.coerceAtLeast(0)
+                    marks.show(x1, y1, tx, ty, ms)
+                    val count = maxOf(1L, ms / 100)
+                    for (i in 1..count) {
+                        go(
+                            x1 + ((tx - x1) * i / count).toInt(),
+                            y1 + ((ty - y1) * i / count).toInt(),
+                            maxOf(1L, ms / count)
+                        )
+                    }
+                }
+            })
+        } finally {
+            if (stroke != null && !lost) part(x, y, 1, false)
+        }
+    }
+
+    override fun combos(jobs: List<Job>, totalMs: Long) {
+        snapBmp = null
+        val send = try {
+            if (ShizukuMode.enabled(this)) ShizukuMode.sender(this) else null
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Exception) {
+            throw ScriptError(0, "Combo: ${e.cause?.message ?: e.message}")
+        }
+        if (send == null) throw ScriptError(0, "Combo работает только в Shizuku mode (включите его в настройках)")
+
+        val busy = BooleanArray(10) // номера пальцев
+        val errors = java.util.Collections.synchronizedList(ArrayList<Throwable>())
+        val threads = ArrayList<Thread>()
+        val t0 = SystemClock.uptimeMillis()
+        shared = null
+        sharing = true
+        for (job in jobs) threads.add(Thread {
+            var id = -1
+            var x = job.x
+            var y = job.y
+            try {
+                if (job.start > 0) Thread.sleep(job.start)
+                synchronized(busy) {
+                    id = busy.indexOfFirst { !it }
+                    if (id < 0) throw ScriptError(0, "не больше 10 пальцев одновременно")
+                    busy[id] = true
+                }
+                freshAfter.set(System.currentTimeMillis())
+                marks.show(x, y, x, y, 0)
+                send(0, id, x.toFloat(), y.toFloat())
+                try {
+                    job.run(object : Pen {
+                        override fun move(x2: Int, y2: Int, ms: Long) {
+                            val x1 = x
+                            val y1 = y
+                            marks.show(x1, y1, x2, y2, ms)
+                            val began = SystemClock.uptimeMillis()
+                            do {
+                                Thread.sleep(8)
+                                val k = ((SystemClock.uptimeMillis() - began).toFloat() / ms).coerceAtMost(1f)
+                                x = (x1 + (x2 - x1) * k).toInt()
+                                y = (y1 + (y2 - y1) * k).toInt()
+                                send(1, id, x.toFloat(), y.toFloat())
+                            } while (k < 1f)
+                            freshAfter.set(System.currentTimeMillis())
+                        }
+                    })
+                } finally {
+                    // палец отпускается всегда: конец, ошибка или Стоп
+                    send(2, id, x.toFloat(), y.toFloat())
+                    synchronized(busy) { busy[id] = false }
+                }
+            } catch (e: InterruptedException) {
+            } catch (e: Throwable) {
+                errors.add(e)
+                if (e is StopSignal) synchronized(threads) { threads.forEach { it.interrupt() } }
+            }
+        })
+        try {
+            synchronized(threads) { threads.forEach { it.start() } }
+            threads.forEach { it.join() }
+            val rest = totalMs - (SystemClock.uptimeMillis() - t0)
+            if (errors.isEmpty() && rest > 0) Thread.sleep(rest)
+        } finally {
+            threads.forEach { it.interrupt() }
+            var again = false
+            for (t in threads) while (t.isAlive) {
+                try { t.join() } catch (e: InterruptedException) { again = true }
+            }
+            sharing = false
+            shared = null
+            if (again) Thread.currentThread().interrupt()
+        }
+        errors.firstOrNull { it is StopSignal }?.let { throw it }
+        errors.firstOrNull()?.let { throw it }
+    }
+
+    // ---- общий кадр и общие результаты поиска для Combo ----
+
+    private class Shared(val bmp: Bitmap, val time: Long) {
+        val found = HashMap<List<Int>, IntArray?>()
+    }
+
+    @Volatile
+    private var sharing = false
+    private var shared: Shared? = null
+    private val frameLock = Any()
+    private val freshAfter = ThreadLocal<Long>()
+
+    // кадр годится, если он не старше интервала и снят после последнего действия этого пальца
+    private fun sharedFrame(): Shared {
+        synchronized(frameLock) {
+        val old = shared
+        if (old != null && old.time >= (freshAfter.get() ?: 0L) &&
+            System.currentTimeMillis() - old.time < shotIntervalMs
+        ) return old
+        val bmp = screenshot()
+        return Shared(bmp, lastShotAt).also { shared = it }
+        }
+    }
+
     override fun sleep(ms: Long) {
         snapBmp = null
         if (ms > 0) Thread.sleep(ms)
+        if (sharing) freshAfter.set(System.currentTimeMillis())
     }
 
     override fun log(msg: String) {
@@ -850,8 +1045,18 @@ class ClickService : AccessibilityService(), Env {
 
     override fun findAll(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Array<IntArray?> {
         val targets = colors.map { Color.parseColor(it) }
-        val bmp = frame()
-        return Array(targets.size) { search(bmp, targets[it], x1, y1, x2, y2, tol) }
+        if (!sharing) {
+            val bmp = frame()
+            return Array(targets.size) { search(bmp, targets[it], x1, y1, x2, y2, tol) }
+        }
+        val f = sharedFrame()
+        return Array(targets.size) {
+            val key = listOf(targets[it], x1, y1, x2, y2, tol)
+            synchronized(f.found) {
+                if (!f.found.containsKey(key)) f.found[key] = search(f.bmp, targets[it], x1, y1, x2, y2, tol)
+                f.found[key]
+            }
+        }
     }
 
     @Volatile
@@ -862,7 +1067,7 @@ class ClickService : AccessibilityService(), Env {
         snapBmp = screenshot()
     }
 
-    private fun frame(): Bitmap = snapBmp ?: screenshot()
+    private fun frame(): Bitmap = if (sharing) sharedFrame().bmp else snapBmp ?: screenshot()
 
     private fun screenshot(useRecording: Boolean = shotIntervalMs < 300L): Bitmap {
         marks.hideForShot()
