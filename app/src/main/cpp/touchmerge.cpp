@@ -23,6 +23,9 @@ static int scriptMask = 0; // какие пальцы скрипта сейча�
 static int slotCount = 0, physSlot = 0, trackNext = 0;
 static input_absinfo ax, ay, at, ap, am;
 static bool hasPressure = false, hasMajor = false;
+static float zones[8] = {}; // кнопки Стоп и ✕: l, t, r, b в долях сенсора
+static int hit = 0;
+static int posX[64] = {}, posY[64] = {};
 static std::vector<bool> active; // какие слоты заняты настоящими пальцами
 
 static bool bit(const unsigned char *a, int n) { return a[n / 8] & (1 << (n % 8)); }
@@ -149,11 +152,17 @@ static void forward() {
             frame.push_back(e);
             continue;
         }
+        unsigned long long fresh = 0; // слоты, где палец только что коснулся
         emit(EV_ABS, ABS_MT_SLOT, physSlot);
         for (const input_event &f : frame) {
             if (f.type == EV_ABS && f.code == ABS_MT_SLOT) physSlot = f.value;
             if (f.type == EV_ABS && f.code == ABS_MT_TRACKING_ID && physSlot >= 0 && physSlot < slotCount)
                 active[physSlot] = f.value >= 0;
+            if (f.type == EV_ABS && physSlot >= 0 && physSlot < 64) {
+                if (f.code == ABS_MT_TRACKING_ID && f.value >= 0) fresh |= 1ULL << physSlot;
+                if (f.code == ABS_MT_POSITION_X) posX[physSlot] = f.value;
+                if (f.code == ABS_MT_POSITION_Y) posY[physSlot] = f.value;
+            }
             if (f.type == EV_KEY && f.code == BTN_TOUCH) {
                 physDown = f.value != 0;
                 continue;
@@ -161,6 +170,15 @@ static void forward() {
             if (f.type == EV_KEY && f.code == BTN_TOOL_FINGER) continue;
             if (f.type == EV_ABS && f.code < ABS_MT_SLOT) continue;
             emit(f.type, f.code, f.value);
+        }
+        for (int s = 0; s < 64; s++) {
+            if (!(fresh & (1ULL << s))) continue;
+            float u = (float) (posX[s] - ax.minimum) / (ax.maximum - ax.minimum);
+            float v = (float) (posY[s] - ay.minimum) / (ay.maximum - ay.minimum);
+            for (int z = 0; z < 2; z++) {
+                const float *r = zones + z * 4;
+                if (u >= r[0] && v >= r[1] && u < r[2] && v < r[3]) hit = z + 1;
+            }
         }
         frame.clear();
         finishFrame();
@@ -204,6 +222,7 @@ static std::string startMerge() {
     active.assign(slotCount, false);
     running = true;
     stopping = false;
+    hit = 0;
     std::thread(forward).detach();
     return "";
 }
@@ -240,4 +259,13 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_example_autoclicker_TouchService_nativeStop(JNIEnv *, jobject) {
     std::lock_guard<std::mutex> g(lock);
     stopping = true;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_example_autoclicker_TouchService_nativeHit(JNIEnv *env, jobject, jfloatArray rects) {
+    std::lock_guard<std::mutex> g(lock);
+    env->GetFloatArrayRegion(rects, 0, 8, zones);
+    int h = hit;
+    hit = 0;
+    return h;
 }
