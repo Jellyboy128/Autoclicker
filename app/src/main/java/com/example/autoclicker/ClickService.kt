@@ -42,6 +42,10 @@ class ClickService : AccessibilityService(), Env {
     private var windowManager: WindowManager? = null
     private var panel: View? = null
     private var toggleBtn: IconButton? = null
+    private var pipBtn: View? = null
+    private var gripBtn: View? = null
+    private var closeBtn: View? = null
+    private var stopHitAt = 0L
     private var picker: View? = null
     private var quickList: View? = null
     private var errorView: View? = null
@@ -192,6 +196,10 @@ class ClickService : AccessibilityService(), Env {
             b.ink = Color.parseColor("#01579B")
         }
         b.invalidate()
+        // пока скрипт работает, доступны только Стоп и ✕
+        val a = if (running) 0.35f else 1f
+        pipBtn?.alpha = a
+        gripBtn?.alpha = a
     }
 
     fun showPanel() {
@@ -215,6 +223,9 @@ class ClickService : AccessibilityService(), Env {
         val pip = IconButton(this, IconButton.PIPETTE)
         val close = IconButton(this, IconButton.CLOSE)
         toggleBtn = toggle
+        pipBtn = pip
+        gripBtn = grip
+        closeBtn = close
         running = worker?.isAlive == true
         updateToggle()
 
@@ -223,7 +234,7 @@ class ClickService : AccessibilityService(), Env {
             if (running) {
                 toggle.performHapticFeedback(HapticFeedbackConstants.REJECT)
                 stopScript()
-            } else {
+            } else if (SystemClock.uptimeMillis() - stopHitAt > 800) {
                 startScript()
                 if (running) toggle.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             }
@@ -231,7 +242,7 @@ class ClickService : AccessibilityService(), Env {
         // Удержание старта: быстрое меню Shizuku mode
         var held = false
         val hold = Runnable {
-            if (!running && panel != null) {
+            if (!running && panel != null && SystemClock.uptimeMillis() - stopHitAt > 1500) {
                 held = true
                 toggle.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 showModeMenu(lp0!!.x, lp0!!.y)
@@ -252,13 +263,8 @@ class ClickService : AccessibilityService(), Env {
             // после удержания отпускание не должно запускать скрипт
             held && e.actionMasked == MotionEvent.ACTION_UP
         }
-        pip.setOnClickListener { startPicker() }
-        close.setOnClickListener {
-            stopScript()
-            stopRecording()
-            stopPicker()
-            hidePanel()
-        }
+        pip.setOnClickListener { if (!running) startPicker() }
+        close.setOnClickListener { closeAll() }
 
         val mk = {
             val p = LinearLayout.LayoutParams(
@@ -275,9 +281,11 @@ class ClickService : AccessibilityService(), Env {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         lp0 = lp
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = PanelPrefs.x(this, dp(16)).coerceIn(0, maxOf(0, dm.widthPixels - dp(60)))
@@ -291,6 +299,7 @@ class ClickService : AccessibilityService(), Env {
         var wasOpen = false
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         grip.setOnTouchListener { _, e ->
+            if (running) return@setOnTouchListener true
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = lp.x
@@ -306,8 +315,9 @@ class ClickService : AccessibilityService(), Env {
                     if (!moved && abs(dx) < slop && abs(dy) < slop) return@setOnTouchListener true
                     moved = true
                     hideQuickList()
-                    lp.x = startX + dx
-                    lp.y = startY + dy
+                    // не даём увести за край, иначе меню открываются не там
+                    lp.x = (startX + dx).coerceIn(0, maxOf(0, screen().width() - root.width))
+                    lp.y = (startY + dy).coerceIn(0, maxOf(0, screen().height() - root.height))
                     wm.updateViewLayout(root, lp)
                 }
                 MotionEvent.ACTION_UP -> {
@@ -339,6 +349,41 @@ class ClickService : AccessibilityService(), Env {
         }
         panel = null
     }
+
+    private fun closeAll() {
+        stopScript()
+        stopRecording()
+        stopPicker()
+        hidePanel()
+    }
+
+    // Shizuku mode: во время жестов «назад»/«домой» система отбирает касания у окон,
+    // поэтому нажатия на Стоп и ✕ дополнительно ловим прямо с сенсора
+    @Volatile
+    private var zones = IntArray(0)
+
+    private fun watchStop(script: Thread) = Thread {
+        while (script.isAlive) {
+            ui.post {
+                val at = IntArray(2)
+                zones = listOf(toggleBtn, closeBtn).flatMap { v ->
+                    if (v == null || panel == null) listOf(0, 0, 0, 0) else {
+                        v.getLocationOnScreen(at)
+                        listOf(at[0], at[1], at[0] + v.width, at[1] + v.height)
+                    }
+                }.toIntArray()
+            }
+            val hit = ShizukuMode.hit(this, zones)
+            if (hit > 0) ui.post {
+                stopHitAt = SystemClock.uptimeMillis()
+                if (hit == 1) stopScript() else closeAll()
+            }
+            try {
+                Thread.sleep(30)
+            } catch (e: InterruptedException) {
+            }
+        }
+    }.start()
 
     // ---- быстрое меню режима ----
 
@@ -394,7 +439,7 @@ class ClickService : AccessibilityService(), Env {
         val ph = panel?.height ?: dp(50)
         val gap = dp(4)
         var y = py + ph + gap
-        if (y + h > dm.heightPixels - dp(24)) y = maxOf(0, py - gap - h)
+        if (y + h > screen().height() - dp(48)) y = maxOf(0, py - gap - h)
 
         val lp = WindowManager.LayoutParams(
             w,
@@ -402,9 +447,11 @@ class ClickService : AccessibilityService(), Env {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = px.coerceIn(0, maxOf(0, dm.widthPixels - w))
         lp.y = y
@@ -492,7 +539,7 @@ class ClickService : AccessibilityService(), Env {
         val gap = dp(4)
         var y = py + ph + gap
         var h = desired
-        val room = dm.heightPixels - y - dp(24)
+        val room = screen().height() - y - dp(48)
         if (h > room) {
             if (room >= dp(120)) {
                 h = room
@@ -508,9 +555,11 @@ class ClickService : AccessibilityService(), Env {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = px.coerceIn(0, maxOf(0, dm.widthPixels - w))
         lp.y = y
@@ -723,14 +772,17 @@ class ClickService : AccessibilityService(), Env {
                 fail("Сбой: ${e.message}")
             } finally {
                 ShizukuMode.release()
+                if (worker == null) marks.clear() // остановили кнопкой
                 running = false
                 ui.post { updateToggle() }
             }
         }
         worker = t
         running = true
+        hideQuickList()
         updateToggle()
         t.start()
+        if (ShizukuMode.enabled(this)) watchStop(t)
     }
 
     fun stopScript() {
@@ -773,12 +825,12 @@ class ClickService : AccessibilityService(), Env {
             } catch (e: InterruptedException) {
                 throw e
             } catch (e: Exception) {
-                throw ScriptError(0, "Multitap: ${e.cause?.message ?: e.message}")
+                throw ScriptError(0, "multitap: ${e.cause?.message ?: e.message}")
             }
         }
         if (!multiWarned) {
             multiWarned = true
-            report("Команда Multitap недоступна: $reason")
+            report("Команда multitap недоступна: $reason")
         }
         // блок пропускаем, но время выдерживаем, чтобы цикл не крутился вхолостую
         Thread.sleep(maxOf(10L, total))
@@ -792,7 +844,7 @@ class ClickService : AccessibilityService(), Env {
         } catch (e: InterruptedException) {
             throw e
         } catch (e: Exception) {
-            throw ScriptError(0, "Combo: ${e.cause?.message ?: e.message}")
+            throw ScriptError(0, "combo: ${e.cause?.message ?: e.message}")
         }
         if (shizukuReady) combos(listOf(job), 0L) else accessibilityCombo(job)
     }
@@ -803,6 +855,7 @@ class ClickService : AccessibilityService(), Env {
         var y = job.y.coerceAtLeast(0)
         var stroke: GestureDescription.StrokeDescription? = null
         var lost = false
+        var dot: TouchMarks.Dot? = null
 
         // false = система прервала касание
         fun part(x2: Int, y2: Int, ms: Long, keep: Boolean): Boolean {
@@ -844,15 +897,16 @@ class ClickService : AccessibilityService(), Env {
         }
 
         fun go(x2: Int, y2: Int, ms: Long) {
+            dot?.glide(x2, y2, ms)
             if (!part(x2, y2, ms, true)) {
                 lost = true
-                throw ScriptError(0, "Combo: касание прервано (например, вы дотронулись до экрана)")
+                throw ScriptError(0, "combo: касание прервано (например, вы дотронулись до экрана)")
             }
             if (Thread.interrupted()) throw InterruptedException()
         }
 
         try {
-            marks.show(x, y, x, y, 0)
+            dot = marks.down(x, y)
             go(x, y, 10)
             job.run(object : Pen {
                 override fun move(x2: Int, y2: Int, ms: Long) {
@@ -860,7 +914,6 @@ class ClickService : AccessibilityService(), Env {
                     val y1 = y
                     val tx = x2.coerceAtLeast(0)
                     val ty = y2.coerceAtLeast(0)
-                    marks.show(x1, y1, tx, ty, ms)
                     val count = maxOf(1L, ms / 100)
                     for (i in 1..count) {
                         go(
@@ -873,6 +926,7 @@ class ClickService : AccessibilityService(), Env {
             })
         } finally {
             if (stroke != null && !lost) part(x, y, 1, false)
+            dot?.up()
         }
     }
 
@@ -883,9 +937,9 @@ class ClickService : AccessibilityService(), Env {
         } catch (e: InterruptedException) {
             throw e
         } catch (e: Exception) {
-            throw ScriptError(0, "Combo: ${e.cause?.message ?: e.message}")
+            throw ScriptError(0, "combo: ${e.cause?.message ?: e.message}")
         }
-        if (send == null) throw ScriptError(0, "Combo работает только в Shizuku mode (включите его в настройках)")
+        if (send == null) throw ScriptError(0, "combo работает только в Shizuku mode (включите его в настройках)")
 
         val busy = BooleanArray(10) // номера пальцев
         val errors = java.util.Collections.synchronizedList(ArrayList<Throwable>())
@@ -905,14 +959,13 @@ class ClickService : AccessibilityService(), Env {
                     busy[id] = true
                 }
                 freshAfter.set(System.currentTimeMillis())
-                marks.show(x, y, x, y, 0)
+                val dot = marks.down(x, y)
                 send(0, id, x.toFloat(), y.toFloat())
                 try {
                     job.run(object : Pen {
                         override fun move(x2: Int, y2: Int, ms: Long) {
                             val x1 = x
                             val y1 = y
-                            marks.show(x1, y1, x2, y2, ms)
                             val began = SystemClock.uptimeMillis()
                             do {
                                 Thread.sleep(8)
@@ -920,6 +973,7 @@ class ClickService : AccessibilityService(), Env {
                                 x = (x1 + (x2 - x1) * k).toInt()
                                 y = (y1 + (y2 - y1) * k).toInt()
                                 send(1, id, x.toFloat(), y.toFloat())
+                                dot?.move(x, y)
                             } while (k < 1f)
                             freshAfter.set(System.currentTimeMillis())
                         }
@@ -928,6 +982,7 @@ class ClickService : AccessibilityService(), Env {
                     // палец отпускается всегда: конец, ошибка или Стоп
                     send(2, id, x.toFloat(), y.toFloat())
                     synchronized(busy) { busy[id] = false }
+                    dot?.up()
                 }
             } catch (e: InterruptedException) {
             } catch (e: Throwable) {
@@ -1070,11 +1125,19 @@ class ClickService : AccessibilityService(), Env {
     private fun frame(): Bitmap = if (sharing) sharedFrame().bmp else snapBmp ?: screenshot()
 
     private fun screenshot(useRecording: Boolean = shotIntervalMs < 300L): Bitmap {
-        marks.hideForShot()
         val interval = if (useRecording) shotIntervalMs else maxOf(350L, shotIntervalMs)
         val wait = interval - (System.currentTimeMillis() - lastShotAt)
         if (wait > 0) Thread.sleep(wait)
         lastShotAt = System.currentTimeMillis()
+        marks.hideForShot()
+        try {
+            return capture(useRecording)
+        } finally {
+            marks.showAfterShot()
+        }
+    }
+
+    private fun capture(useRecording: Boolean): Bitmap {
         if (useRecording) {
             return Recorder.frame(this)
                 ?: throw ScriptError(0, "Запись экрана остановлена или не даёт кадры. Запустите скрипт заново")

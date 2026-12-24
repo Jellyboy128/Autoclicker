@@ -43,7 +43,7 @@ object ShizukuMode {
         val args = Shizuku.UserServiceArgs(ComponentName(c.packageName, TouchService::class.java.name))
             .daemon(false)
             .processNameSuffix("touch")
-            .version(2)
+            .version(3)
         Shizuku.bindUserService(args, object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
                 service = binder
@@ -65,6 +65,29 @@ object ShizukuMode {
             fill(data)
             s.transact(code, data, reply, 0)
             return if (code == TouchService.START) reply.readString() else null
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    // 1 = палец нажал на Стоп, 2 = на ✕, 0 = нет. rects: по 4 числа на кнопку, в пикселях экрана
+    fun hit(c: Context, rects: IntArray): Int {
+        val s = service ?: return 0
+        if (rects.size != 8) return 0
+        val map = mapper(c)
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            for (i in 0 until 8 step 4) {
+                val (u1, v1) = map(rects[i].toFloat(), rects[i + 1].toFloat())
+                val (u2, v2) = map(rects[i + 2].toFloat(), rects[i + 3].toFloat())
+                for (f in floatArrayOf(minOf(u1, u2), minOf(v1, v2), maxOf(u1, u2), maxOf(v1, v2))) data.writeFloat(f)
+            }
+            s.transact(TouchService.HIT, data, reply, 0)
+            reply.readInt()
+        } catch (e: Exception) {
+            0
         } finally {
             data.recycle()
             reply.recycle()
@@ -116,20 +139,27 @@ object ShizukuMode {
         return merged(c)?.let { touch(c, it) }
     }
 
-    private fun touch(c: Context, s: IBinder): (Int, Int, Float, Float) -> Unit {
+    // экранные пиксели -> доли сенсора (он всегда считает в портретной ориентации)
+    private fun mapper(c: Context): (Float, Float) -> Pair<Float, Float> {
         val display = c.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         val size = c.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
         val rotation = display.rotation
-        return { action, id, x, y ->
+        return { x, y ->
             val a = x / size.width()
             val b = y / size.height()
-            // сенсор всегда считает в портретной ориентации
-            val (u, v) = when (rotation) {
+            when (rotation) {
                 Surface.ROTATION_90 -> Pair(1 - b, a)
                 Surface.ROTATION_180 -> Pair(1 - a, 1 - b)
                 Surface.ROTATION_270 -> Pair(b, 1 - a)
                 else -> Pair(a, b)
             }
+        }
+    }
+
+    private fun touch(c: Context, s: IBinder): (Int, Int, Float, Float) -> Unit {
+        val map = mapper(c)
+        return { action, id, x, y ->
+            val (u, v) = map(x, y)
             call(s, TouchService.FINGER) {
                 it.writeInt(action)
                 it.writeInt(id)

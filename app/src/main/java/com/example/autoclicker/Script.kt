@@ -149,7 +149,7 @@ class Parser(private val toks: List<Tok>) {
     private val knownFuncs = setOf("pixel", "findcolor", "random")
     private val allNames = listOf(
         "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "stop", "break",
-        "Multitap", "Combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "random"
+        "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "random"
     )
 
     private fun show(t: Tok): String = if (t.type == T.EOF) "конец скрипта" else "«${t.text}»"
@@ -251,15 +251,15 @@ class Parser(private val toks: List<Tok>) {
     }
 
     private fun parseMulti(t: Tok): Stmt {
-        if (!isSym("{")) throw ScriptError(t.line, "После «Multitap» нужна «{»")
+        if (!isSym("{")) throw ScriptError(t.line, "После «multitap» нужна «{»")
         val openLine = next().line
         val allowed = setOf("click", "tap", "swipe", "sleep", "wait", "combo")
         val out = ArrayList<Stmt>()
         while (!isSym("}")) {
             val w = peek()
-            if (w.type == T.EOF) throw ScriptError(openLine, "Не закрыта «{» у Multitap")
+            if (w.type == T.EOF) throw ScriptError(openLine, "Не закрыта «{» у multitap")
             if (w.type == T.IDENT && w.text.lowercase() !in allowed) {
-                throw ScriptError(w.line, "Внутри Multitap нельзя использовать «${w.text}». Можно только Combo, click, tap, swipe, sleep и wait")
+                throw ScriptError(w.line, "Внутри multitap нельзя использовать «${w.text}». Можно только combo, click, tap, swipe, sleep и wait")
             }
             out.add(parseStmt())
         }
@@ -274,7 +274,7 @@ class Parser(private val toks: List<Tok>) {
         if (t.type != T.IDENT) throw ScriptError(t.line, strayMsg(t))
         val banned = setOf("click", "tap", "repeat", "while", "multitap", "combo", "snap", "fps")
         if (inCombo && t.text.lowercase() in banned) {
-            throw ScriptError(t.line, "Внутри Combo нельзя использовать «${t.text}»")
+            throw ScriptError(t.line, "Внутри combo нельзя использовать «${t.text}»")
         }
         return when (t.text.lowercase()) {
             "combo" -> {
@@ -621,12 +621,12 @@ class Interpreter(
 
     private fun job(c: Combo, start: Long): Job {
         val a = c.args.flatMap { flat(eval(it)) }
-        if (a.size != 2) throw ScriptError(c.line, "Combo() ожидает точку или 2 числа")
+        if (a.size != 2) throw ScriptError(c.line, "combo() ожидает точку или 2 числа")
         val child = Interpreter(env, points, colors, vars)
         child.foundX = foundX
         child.foundY = foundY
         child.foundColor = foundColor
-        return Job(start, toInt(a[0], c.line, "Combo"), toInt(a[1], c.line, "Combo")) { p ->
+        return Job(start, toInt(a[0], c.line, "combo"), toInt(a[1], c.line, "combo")) { p ->
             child.pen = p
             try {
                 child.exec(c.body)
