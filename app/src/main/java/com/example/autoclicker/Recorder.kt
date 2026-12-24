@@ -25,6 +25,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.SystemClock
 import android.view.WindowManager
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
@@ -37,6 +38,7 @@ object Recorder {
     private var reader: ImageReader? = null
     private var latest: Image? = null
     private var cache: Bitmap? = null
+    private var frameAt = 0L // когда пришёл последний кадр
     private var width = 0
     private var height = 0
 
@@ -53,7 +55,10 @@ object Recorder {
     }
 
     @Synchronized
-    private fun active() = projection != null
+    fun active() = projection != null
+
+    @Synchronized
+    private fun isFresh(after: Long) = frameAt > after + 20
 
     // Вызывать из потока скрипта: ждёт ответа пользователя
     fun ensure(ctx: Context): Boolean {
@@ -83,13 +88,8 @@ object Recorder {
         return b.width() to b.height()
     }
 
-    // Размер записи: не шире 1080 по короткой стороне, пропорции экрана сохраняются
-    private fun captureSize(ctx: Context): Pair<Int, Int> {
-        val (w, h) = screenSize(ctx)
-        val short = minOf(w, h)
-        if (short <= 1080) return w to h
-        return (w * 1080 / short) to (h * 1080 / short)
-    }
+    // Запись в полном разрешении экрана: без уменьшения цвета не размазываются
+    private fun captureSize(ctx: Context) = screenSize(ctx)
 
     private fun newReader(w: Int, h: Int): ImageReader {
         val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
@@ -106,6 +106,7 @@ object Recorder {
         latest?.close()
         latest = img
         cache = null
+        frameAt = SystemClock.uptimeMillis()
     }
 
     @Synchronized
@@ -160,9 +161,12 @@ object Recorder {
         return bmp
     }
 
-    fun frame(ctx: Context): Bitmap? {
+    // after: время последнего действия, нужен кадр новее него.
+    // Если экран не меняется, новых кадров нет, поэтому ждём не дольше 120 мс после действия
+    fun frame(ctx: Context, after: Long): Bitmap? {
         if (!active()) return null
         resizeIfNeeded(ctx)
+        while (!isFresh(after) && SystemClock.uptimeMillis() < after + 120) Thread.sleep(5)
         repeat(100) {
             convert()?.let { return it }
             Thread.sleep(20)

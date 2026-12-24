@@ -150,13 +150,14 @@ class TouchMarks(private val ctx: Context) {
     }
 
     // мгновенно убрать кружки перед скриншотом; после него обязательно showAfterShot()
-    fun hideForShot() {
+    fun hideForShot(): Boolean {
         val wait = count > 0
         ui.post {
             hidden++
             for (d in live) d.visible(false)
         }
         if (wait) Thread.sleep(50)
+        return wait
     }
 
     fun showAfterShot() {

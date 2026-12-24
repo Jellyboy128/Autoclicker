@@ -7,6 +7,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ColorSpace
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -53,6 +55,9 @@ class ClickService : AccessibilityService(), Env {
     private var lp0: WindowManager.LayoutParams? = null // позиция панели
     private var worker: Thread? = null
     private var lastShotAt = 0L
+
+    @Volatile
+    private var lastActionAt = 0L // конец последнего касания
     private val marks by lazy { TouchMarks(this) }
 
     @Volatile
@@ -592,7 +597,7 @@ class ClickService : AccessibilityService(), Env {
         ui.postDelayed({
             Thread {
                 val bmp = try {
-                    screenshot(false)
+                    screenshot(Recorder.active())
                 } catch (e: Exception) {
                     null
                 }
@@ -820,7 +825,10 @@ class ClickService : AccessibilityService(), Env {
         var reason = "включите Shizuku mode в настройках"
         if (ShizukuMode.enabled(this)) {
             try {
-                if (ShizukuMode.multi(this, fingers, total) { marks.show(it.x1, it.y1, it.x2, it.y2, it.ms) }) return
+                if (ShizukuMode.multi(this, fingers, total) { marks.show(it.x1, it.y1, it.x2, it.y2, it.ms) }) {
+                    lastActionAt = SystemClock.uptimeMillis()
+                    return
+                }
                 reason = "не удалось получить доступ к сенсору"
             } catch (e: InterruptedException) {
                 throw e
@@ -847,6 +855,7 @@ class ClickService : AccessibilityService(), Env {
             throw ScriptError(0, "combo: ${e.cause?.message ?: e.message}")
         }
         if (shizukuReady) combos(listOf(job), 0L) else accessibilityCombo(job)
+        lastActionAt = SystemClock.uptimeMillis()
     }
 
     // Палец ведём кусками: каждый следующий продолжает предыдущий, не отрываясь от экрана
@@ -1129,17 +1138,18 @@ class ClickService : AccessibilityService(), Env {
         val wait = interval - (System.currentTimeMillis() - lastShotAt)
         if (wait > 0) Thread.sleep(wait)
         lastShotAt = System.currentTimeMillis()
-        marks.hideForShot()
+        val hideAt = SystemClock.uptimeMillis()
+        val after = if (marks.hideForShot()) hideAt else lastActionAt
         try {
-            return capture(useRecording)
+            return capture(useRecording, after)
         } finally {
             marks.showAfterShot()
         }
     }
 
-    private fun capture(useRecording: Boolean): Bitmap {
+    private fun capture(useRecording: Boolean, after: Long): Bitmap {
         if (useRecording) {
-            return Recorder.frame(this)
+            return Recorder.frame(this, after)
                 ?: throw ScriptError(0, "Запись экрана остановлена или не даёт кадры. Запустите скрипт заново")
         }
         val latch = CountDownLatch(1)
@@ -1148,7 +1158,7 @@ class ClickService : AccessibilityService(), Env {
             override fun onSuccess(screenshot: ScreenshotResult) {
                 val hb = screenshot.hardwareBuffer
                 val hw = Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
-                result = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                result = hw?.copy(Bitmap.Config.ARGB_8888, false)?.let { toSrgb(it) }
                 hb.close()
                 latch.countDown()
             }
@@ -1162,10 +1172,21 @@ class ClickService : AccessibilityService(), Env {
             ?: throw ScriptError(0, "Не удалось сделать скриншот (экран защищён или слишком частые запросы)")
     }
 
+    // Скриншот бывает в широкой палитре (Display P3), а поиск на C++ читает байты как есть.
+    // Переводим в sRGB, чтобы цвета совпадали с пипеткой и pixel()
+    private fun toSrgb(src: Bitmap): Bitmap {
+        val srgb = ColorSpace.get(ColorSpace.Named.SRGB)
+        if (src.colorSpace == srgb) return src
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888, true, srgb)
+        Canvas(out).drawBitmap(src, 0f, 0f, null)
+        return out
+    }
+
     private fun shizuku(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
         snapBmp = null
         try {
             ShizukuMode.gesture(this, x1, y1, x2, y2, ms)
+            lastActionAt = SystemClock.uptimeMillis()
         } catch (e: InterruptedException) {
             throw e
         } catch (e: Exception) {
@@ -1188,5 +1209,6 @@ class ClickService : AccessibilityService(), Env {
             }
         }, null)
         if (ok) latch.await(durationMs + 1000, TimeUnit.MILLISECONDS)
+        lastActionAt = SystemClock.uptimeMillis()
     }
 }
