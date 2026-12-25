@@ -803,6 +803,12 @@ class ClickService : AccessibilityService(), Env {
     // ---- действия для интерпретатора ----
 
     override fun click(x: Int, y: Int) {
+        val h = hand.get()
+        if (h != null) {
+            snapBmp = null
+            h(Job(0L, x, y) { _ -> Thread.sleep(10) })
+            return
+        }
         val path = Path()
         path.moveTo(x.toFloat(), y.toFloat())
         marks.show(x, y, x, y, 0)
@@ -810,6 +816,12 @@ class ClickService : AccessibilityService(), Env {
     }
 
     override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) {
+        val h = hand.get()
+        if (h != null) {
+            snapBmp = null
+            h(Job(0L, x1, y1) { p -> p.move(x2, y2, maxOf(1L, ms)) })
+            return
+        }
         val path = Path()
         path.moveTo(x1.toFloat(), y1.toFloat())
         path.lineTo(x2.toFloat(), y2.toFloat())
@@ -818,6 +830,9 @@ class ClickService : AccessibilityService(), Env {
     }
 
     private var multiWarned = false
+
+    // в ветке цикла внутри multitap: click, swipe и combo берут палец здесь
+    private val hand = ThreadLocal<((Job) -> Unit)?>()
 
     override fun multi(fingers: List<Finger>, totalMs: Long) {
         snapBmp = null
@@ -847,6 +862,11 @@ class ClickService : AccessibilityService(), Env {
     // одиночный Combo: через Shizuku, а без него через спец. возможности
     override fun combo(job: Job) {
         snapBmp = null
+        val h = hand.get()
+        if (h != null) {
+            h(job)
+            return
+        }
         val shizukuReady = try {
             ShizukuMode.enabled(this) && ShizukuMode.sender(this) != null
         } catch (e: InterruptedException) {
@@ -948,7 +968,9 @@ class ClickService : AccessibilityService(), Env {
         } catch (e: Exception) {
             throw ScriptError(0, "combo: ${e.cause?.message ?: e.message}")
         }
-        if (send == null) throw ScriptError(0, "combo работает только в Shizuku mode (включите его в настройках)")
+        if (send == null) {
+            throw ScriptError(0, "combo и циклы в multitap работают только в Shizuku mode (включите его в настройках)")
+        }
 
         val busy = BooleanArray(10) // номера пальцев
         val errors = java.util.Collections.synchronizedList(ArrayList<Throwable>())
@@ -956,47 +978,64 @@ class ClickService : AccessibilityService(), Env {
         val t0 = SystemClock.uptimeMillis()
         shared = null
         sharing = true
-        for (job in jobs) threads.add(Thread {
+        // один палец: нажать, выполнить движения, отпустить
+        fun finger(job: Job) {
             var id = -1
             var x = job.x
             var y = job.y
+            synchronized(busy) {
+                id = busy.indexOfFirst { !it }
+                if (id < 0) throw ScriptError(0, "не больше 10 пальцев одновременно")
+                busy[id] = true
+            }
+            freshAfter.set(System.currentTimeMillis())
+            val dot = marks.down(x, y)
+            try {
+                send(0, id, x.toFloat(), y.toFloat())
+                job.run(object : Pen {
+                    override fun move(x2: Int, y2: Int, ms: Long) {
+                        val x1 = x
+                        val y1 = y
+                        val began = SystemClock.uptimeMillis()
+                        do {
+                            Thread.sleep(8)
+                            val k = ((SystemClock.uptimeMillis() - began).toFloat() / ms).coerceAtMost(1f)
+                            x = (x1 + (x2 - x1) * k).toInt()
+                            y = (y1 + (y2 - y1) * k).toInt()
+                            send(1, id, x.toFloat(), y.toFloat())
+                            dot?.move(x, y)
+                        } while (k < 1f)
+                        freshAfter.set(System.currentTimeMillis())
+                    }
+                })
+            } finally {
+                // палец отпускается всегда: конец, ошибка или Стоп
+                send(2, id, x.toFloat(), y.toFloat())
+                synchronized(busy) { busy[id] = false }
+                dot?.up()
+                freshAfter.set(System.currentTimeMillis())
+            }
+        }
+
+        // у ветки с циклом своего пальца нет
+        val noPen = object : Pen {
+            override fun move(x: Int, y: Int, ms: Long) {}
+        }
+
+        for (job in jobs) threads.add(Thread {
             try {
                 if (job.start > 0) Thread.sleep(job.start)
-                synchronized(busy) {
-                    id = busy.indexOfFirst { !it }
-                    if (id < 0) throw ScriptError(0, "не больше 10 пальцев одновременно")
-                    busy[id] = true
-                }
-                freshAfter.set(System.currentTimeMillis())
-                val dot = marks.down(x, y)
-                send(0, id, x.toFloat(), y.toFloat())
-                try {
-                    job.run(object : Pen {
-                        override fun move(x2: Int, y2: Int, ms: Long) {
-                            val x1 = x
-                            val y1 = y
-                            val began = SystemClock.uptimeMillis()
-                            do {
-                                Thread.sleep(8)
-                                val k = ((SystemClock.uptimeMillis() - began).toFloat() / ms).coerceAtMost(1f)
-                                x = (x1 + (x2 - x1) * k).toInt()
-                                y = (y1 + (y2 - y1) * k).toInt()
-                                send(1, id, x.toFloat(), y.toFloat())
-                                dot?.move(x, y)
-                            } while (k < 1f)
-                            freshAfter.set(System.currentTimeMillis())
-                        }
-                    })
-                } finally {
-                    // палец отпускается всегда: конец, ошибка или Стоп
-                    send(2, id, x.toFloat(), y.toFloat())
-                    synchronized(busy) { busy[id] = false }
-                    dot?.up()
+                if (job.loop) {
+                    hand.set { finger(it) }
+                    job.run(noPen)
+                } else {
+                    finger(job)
                 }
             } catch (e: InterruptedException) {
             } catch (e: Throwable) {
                 errors.add(e)
-                if (e is StopSignal) synchronized(threads) { threads.forEach { it.interrupt() } }
+                // ошибка или stop() в одной ветке останавливает все: иначе бесконечный цикл её спрячет
+                synchronized(threads) { threads.forEach { it.interrupt() } }
             }
         })
         try {

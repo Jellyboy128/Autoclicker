@@ -12,7 +12,8 @@ interface Pen {
     fun move(x: Int, y: Int, ms: Long)
 }
 
-class Job(val start: Long, val x: Int, val y: Int, val run: (Pen) -> Unit)
+// loop = true: это ветка с repeat/while, пальца у неё нет, пока она сама не нажмёт
+class Job(val start: Long, val x: Int, val y: Int, val loop: Boolean = false, val run: (Pen) -> Unit)
 
 interface Env {
     fun combo(job: Job)
@@ -118,6 +119,7 @@ class Parser(private val toks: List<Tok>) {
     private var depth = 0
     private var header = true
     private var inCombo = false
+    private var inMulti = false
 
     private fun peek(): Tok = toks[p]
     private fun next(): Tok {
@@ -253,17 +255,19 @@ class Parser(private val toks: List<Tok>) {
     private fun parseMulti(t: Tok): Stmt {
         if (!isSym("{")) throw ScriptError(t.line, "После «multitap» нужна «{»")
         val openLine = next().line
-        val allowed = setOf("click", "tap", "swipe", "sleep", "wait", "combo")
+        val allowed = setOf("click", "tap", "swipe", "sleep", "wait", "combo", "repeat", "while")
         val out = ArrayList<Stmt>()
+        inMulti = true
         while (!isSym("}")) {
             val w = peek()
             if (w.type == T.EOF) throw ScriptError(openLine, "Не закрыта «{» у multitap")
             if (w.type == T.IDENT && w.text.lowercase() !in allowed) {
-                throw ScriptError(w.line, "Внутри multitap нельзя использовать «${w.text}». Можно только combo, click, tap, swipe, sleep и wait")
+                throw ScriptError(w.line, "Внутри multitap нельзя использовать «${w.text}». Можно только combo, repeat, while, click, tap, swipe, sleep и wait")
             }
             out.add(parseStmt())
         }
         next()
+        inMulti = false
         if (isSym(";")) next()
         return Multi(t.line, out)
     }
@@ -275,6 +279,11 @@ class Parser(private val toks: List<Tok>) {
         val banned = setOf("click", "tap", "repeat", "while", "multitap", "combo", "snap", "fps")
         if (inCombo && t.text.lowercase() in banned) {
             throw ScriptError(t.line, "Внутри combo нельзя использовать «${t.text}»")
+        }
+        // циклы внутри multitap: что можно писать в их теле (в combo свои правила)
+        val inLoop = setOf("click", "tap", "swipe", "sleep", "wait", "combo", "repeat", "while", "if", "set", "log", "break", "stop")
+        if (inMulti && !inCombo && t.text.lowercase() !in inLoop) {
+            throw ScriptError(t.line, "В цикле внутри multitap нельзя использовать «${t.text}»")
         }
         return when (t.text.lowercase()) {
             "combo" -> {
@@ -596,6 +605,7 @@ class Interpreter(
         var at = 0L
         for (c in m.body) {
             if (c is Combo) { jobs.add(job(c, at)); continue }
+            if (c is Repeat || c is While) { jobs.add(branch(c, at)); continue }
             c as Call
             val a = c.args.flatMap { flat(eval(it)) }
             fun n(i: Int) = toInt(a[i], c.line, c.name)
@@ -612,20 +622,32 @@ class Interpreter(
             env.multi(list, at)
             return
         }
-        // рядом есть Combo: обычные касания идут вместе с ними
+        // рядом есть combo или цикл: обычные касания идут вместе с ними
         for (g in list) jobs.add(Job(g.start, g.x1, g.y1) { p ->
             if (g.x1 == g.x2 && g.y1 == g.y2) Thread.sleep(g.ms) else p.move(g.x2, g.y2, g.ms)
         })
         env.combos(jobs, at)
     }
 
-    private fun job(c: Combo, start: Long): Job {
-        val a = c.args.flatMap { flat(eval(it)) }
-        if (a.size != 2) throw ScriptError(c.line, "combo() ожидает точку или 2 числа")
+    // копия интерпретатора для параллельной ветки: имена общие, found свой
+    private fun fork(): Interpreter {
         val child = Interpreter(env, points, colors, vars)
         child.foundX = foundX
         child.foundY = foundY
         child.foundColor = foundColor
+        return child
+    }
+
+    // repeat или while внутри multitap крутится в своей ветке, независимо от остальных
+    private fun branch(s: Stmt, start: Long): Job {
+        val child = fork()
+        return Job(start, 0, 0, true) { _ -> child.execOne(s) }
+    }
+
+    private fun job(c: Combo, start: Long): Job {
+        val a = c.args.flatMap { flat(eval(it)) }
+        if (a.size != 2) throw ScriptError(c.line, "combo() ожидает точку или 2 числа")
+        val child = fork()
         return Job(start, toInt(a[0], c.line, "combo"), toInt(a[1], c.line, "combo")) { p ->
             child.pen = p
             try {

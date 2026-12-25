@@ -30,13 +30,16 @@ SHIZUKU MODE
 МУЛЬТИТАП (только в Shizuku mode)
 multitap { ... }: все нажатия и свайпы внутри срабатывают одновременно. Пример: multitap { click(200, 500); swipe(100, 900, 900, 900, 500); }
 sleep(мс) или wait(мс) внутри сдвигает начало тех действий, что написаны после него, а уже начатые продолжаются. Пример: multitap { swipe(а, б, 1000); sleep(300); click(кнопка); } нажмёт кнопку, пока свайп ещё идёт.
-Внутри multitap можно только combo, click, tap, swipe, sleep и wait: if, циклы и другие команды нельзя. Одновременно не больше 10 пальцев.
+Внутри multitap можно combo, repeat, while, click, tap, swipe, sleep и wait. Одновременно не больше 10 пальцев.
+Каждый repeat и while внутри multitap крутится сам по себе, параллельно с остальным. Пример: multitap { repeat(forever) { click(200, 500); sleep(100); } combo(100, 900) { swipe(900, 900, 2000); } }
+В таком цикле можно click, tap, swipe, sleep, wait, combo, repeat, while, if, set, log, break, stop. break() завершает только этот цикл.
+multitap заканчивается, когда закончились все его части, поэтому после блока с repeat(forever) без break() скрипт дальше не пойдёт.
 Без Shizuku mode блок пропускается, а в журнал пишется, что команда недоступна.
 
 combo(x, y) { ... }: один палец нажимает в точке (x, y) и не отпускается до конца блока. Работает и без Shizuku, но тогда своё касание по экрану прерывает combo. Внутри multitap нужен Shizuku mode.
 Внутри: swipe(x, y, мс) ведёт палец в новую точку, sleep(мс) держит на месте. random(...) и вычисления работают везде, например swipe(random(100, 200, 300, 400), 500). Можно if/else, set, log, point, color, stop, break.
 break() завершает только этот combo и отпускает его палец: остальные в multitap и скрипт после него продолжают работать. stop() останавливает весь скрипт.
-Нельзя: click, tap, repeat, while, snap, fps, multitap, combo.
+Нельзя внутри combo: click, tap, repeat, while, snap, fps, multitap, combo.
 Пример: combo(100, 500) { swipe(300, 500, 300); sleep(200); swipe(500, 200, 400); }
 В multitap можно ставить несколько combo: каждый ведёт свой палец одновременно с другими, одинаковые поиски цвета на одном кадре выполняются один раз.
 
