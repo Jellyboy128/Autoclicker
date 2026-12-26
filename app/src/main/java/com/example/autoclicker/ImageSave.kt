@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -79,6 +80,15 @@ object ImageStore {
         val r = root(c) ?: return false
         val d = child(c, r, clean(dir)) ?: return false
         return child(c, d, "$name.png") != null
+    }
+
+    fun load(c: Context, dir: String, name: String): Bitmap? {
+        val r = root(c) ?: return null
+        val d = child(c, r, clean(dir)) ?: return null
+        val file = child(c, d, "$name.png") ?: return null
+        val opts = BitmapFactory.Options()
+        opts.inPreferredConfig = Bitmap.Config.ARGB_8888
+        return c.contentResolver.openInputStream(file)?.use { BitmapFactory.decodeStream(it, null, opts) }
     }
 
     fun save(c: Context, dir: String, name: String, bmp: Bitmap) {

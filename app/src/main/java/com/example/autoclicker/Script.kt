@@ -25,6 +25,7 @@ interface Env {
     fun pixel(x: Int, y: Int): String
     fun find(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray?
     fun findAll(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Array<IntArray?>
+    fun findImage(name: String, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray?
     fun log(msg: String)
     fun setShotRate(perSec: Int)
     fun snap()
@@ -148,10 +149,10 @@ class Parser(private val toks: List<Tok>) {
     private var inArgs = 0
 
     private val knownCommands = setOf("click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "stop", "break")
-    private val knownFuncs = setOf("pixel", "findcolor", "random")
+    private val knownFuncs = setOf("pixel", "findcolor", "findimage", "random")
     private val allNames = listOf(
         "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "stop", "break",
-        "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "random"
+        "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "findImage", "random"
     )
 
     private fun show(t: Tok): String = if (t.type == T.EOF) "конец скрипта" else "«${t.text}»"
@@ -732,6 +733,7 @@ class Interpreter(
             }
             "random" -> randomFn(f)
             "findcolor" -> findColorFn(f)
+            "findimage" -> findImageFn(f)
             else -> throw ScriptError(f.line, "Неизвестная функция: ${f.name}")
         }
     }
@@ -820,6 +822,22 @@ class Interpreter(
             if (cc != null) foundColor = cc
         }
         return res.ok
+    }
+
+    private fun findImageFn(f: Func): Boolean {
+        val usage = "findImage(\"имя\", левый, правый): имя картинки в кавычках, потом две точки или 4 числа и необязательный допуск"
+        val name = (f.args.firstOrNull() as? Str)?.s ?: throw ScriptError(f.line, usage)
+        val a = f.args.drop(1).flatMap { flat(eval(it)) }
+        if (a.size != 4 && a.size != 5) throw ScriptError(f.line, usage)
+        fun n(i: Int) = toInt(a[i], f.line, "findImage")
+        val p = try {
+            env.findImage(name.removeSuffix(".png"), n(0), n(1), n(2), n(3), if (a.size == 5) n(4) else 20)
+        } catch (e: ScriptError) {
+            throw ScriptError(f.line, e.message ?: usage)
+        } ?: return false
+        foundX = p[0]
+        foundY = p[1]
+        return true
     }
 
     private val rnd = java.util.Random()

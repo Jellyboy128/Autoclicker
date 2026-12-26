@@ -628,14 +628,6 @@ class ClickService : AccessibilityService(), Env {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
-        pv.onChange = {
-            val t = pv.text()
-            if (t.isNotEmpty()) {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("points", t))
-            }
-        }
-
         val bg = GradientDrawable()
         bg.setColor(Color.parseColor("#B3E5FC"))
         bg.cornerRadius = dp(16).toFloat()
@@ -696,6 +688,8 @@ class ClickService : AccessibilityService(), Env {
         bDone.setOnClickListener {
             val t = pv.text()
             if (t.isNotEmpty()) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("points", t))
                 Store.addLog(this, t)
                 Toast.makeText(this, "Скопировано, вставьте в скрипт", Toast.LENGTH_SHORT).show()
             }
@@ -710,7 +704,9 @@ class ClickService : AccessibilityService(), Env {
             p.setMargins(dp(2), 0, dp(2), 0)
             row.addView(b, p)
         }
-        val saveLp = LinearLayout.LayoutParams(dp(36), dp(36))
+        bUndo.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val side = bUndo.measuredHeight
+        val saveLp = LinearLayout.LayoutParams(side, side)
         saveLp.setMargins(dp(2), 0, dp(2), 0)
         row.addView(bSave, saveLp)
         bar.addView(row)
@@ -786,6 +782,7 @@ class ClickService : AccessibilityService(), Env {
             return
         }
         val loopAll = Store.loop(this)
+        images.clear() // картинки могли заменить
         shotIntervalMs = 350L
         multiWarned = false
         val t = Thread {
@@ -1191,6 +1188,39 @@ class ClickService : AccessibilityService(), Env {
                 f.found[key]
             }
         }
+    }
+
+    private val images = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+
+    // сначала папка скрипта, потом общая _Трофеи
+    private fun image(name: String): Bitmap = images[name] ?: run {
+        val script = Store.active(this)
+        val bmp = try {
+            ImageStore.load(this, script, name) ?: ImageStore.load(this, ImageStore.INBOX, name)
+        } catch (e: Exception) {
+            null
+        } ?: throw ScriptError(0, "Картинка «$name» не найдена ни в папке скрипта, ни в ${ImageStore.INBOX}")
+        images[name] = bmp
+        bmp
+    }
+
+    override fun findImage(name: String, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray? {
+        val img = image(name)
+        val bmp = frame()
+        val sw = screen().width()
+        val sh = screen().height()
+        val l = maxOf(0, minOf(x1, x2)) * bmp.width / sw
+        val t = maxOf(0, minOf(y1, y2)) * bmp.height / sh
+        val r = minOf(sw - 1, maxOf(x1, x2)) * bmp.width / sw
+        val b = minOf(sh - 1, maxOf(y1, y2)) * bmp.height / sh
+        if (r - l + 1 < img.width || b - t + 1 < img.height) {
+            throw ScriptError(0, "findImage: область меньше картинки «$name» (${img.width}x${img.height})")
+        }
+        val pos = ColorFinder.findImage(bmp, img, l, t, r, b, tol)
+        if (pos < 0) return null
+        val cx = (pos % bmp.width + img.width / 2) * sw / bmp.width
+        val cy = (pos / bmp.width + img.height / 2) * sh / bmp.height
+        return intArrayOf(cx, cy)
     }
 
     @Volatile

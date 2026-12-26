@@ -9,4 +9,6 @@ object ColorFinder {
     }
 
     external fun find(bmp: Bitmap, left: Int, top: Int, right: Int, bottom: Int, color: Int, tol: Int): Int
+
+    external fun findImage(bmp: Bitmap, img: Bitmap, left: Int, top: Int, right: Int, bottom: Int, tol: Int): Int
 }
