@@ -33,6 +33,7 @@ interface Env {
 }
 
 class Pt(val x: Int, val y: Int)
+class WindowStmt(line: Int, val spec: WindowSpec) : Stmt(line)
 
 enum class T { IDENT, NUM, STR, SYM, EOF }
 class Tok(val type: T, val text: String, val line: Int)
@@ -153,7 +154,7 @@ class Parser(private val toks: List<Tok>) {
     private val knownFuncs = setOf("pixel", "findcolor", "findimage", "random")
     private val allNames = listOf(
         "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break",
-        "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "findImage", "random"
+        "window", "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "findImage", "random"
     )
 
     private fun show(t: Tok): String = if (t.type == T.EOF) "конец скрипта" else "«${t.text}»"
@@ -213,7 +214,7 @@ class Parser(private val toks: List<Tok>) {
         val out = ArrayList<Stmt>()
         while (peek().type != T.EOF) {
             val s = parseStmt()
-            if (!(s is PointDef || s is ColorDef || (s is Call && s.name == "fps"))) header = false
+            if (!(s is WindowStmt || s is PointDef || s is ColorDef || (s is Call && s.name == "fps"))) header = false
             out.add(s)
         }
         return out
@@ -274,6 +275,110 @@ class Parser(private val toks: List<Tok>) {
         return Multi(t.line, out)
     }
 
+    private var hasWindow = false
+
+    // одно значение внутри window: число, строка в кавычках или имя
+    private fun windowArgs(): List<Tok> {
+        expectSym("(")
+        val out = ArrayList<Tok>()
+        while (!isSym(")")) {
+            var t = next()
+            if (t.type == T.SYM && t.text == "-" && peek().type == T.NUM) t = Tok(T.NUM, "-" + next().text, t.line)
+            if (t.type != T.NUM && t.type != T.STR && t.type != T.IDENT) {
+                throw ScriptError(t.line, "Внутри window можно писать только числа, текст в кавычках и имена, а найдено ${show(t)}")
+            }
+            out.add(t)
+            if (isSym(",")) next() else break
+        }
+        expectSym(")")
+        if (isSym(";")) next()
+        return out
+    }
+
+    private fun parseWindow(w: Tok): Stmt {
+        if (depth > 0) throw ScriptError(w.line, "window нельзя ставить внутри других блоков")
+        if (hasWindow) throw ScriptError(w.line, "В скрипте может быть только одно окно window")
+        hasWindow = true
+        val head = windowArgs()
+        val spec = WindowSpec(head.getOrNull(0)?.text ?: "Меню", head.getOrNull(1)?.text ?: "")
+        if (!isSym("{")) throw ScriptError(w.line, "После window(...) нужна «{»")
+        next()
+        val used = HashSet<String>()
+        while (!isSym("}")) {
+            val c = next()
+            if (c.type == T.EOF) throw ScriptError(w.line, "Не закрыта «{» у window")
+            val cmd = c.text.lowercase()
+            val a = windowArgs()
+            fun bad(msg: String): Nothing = throw ScriptError(c.line, "$cmd: $msg")
+            fun num(i: Int): Int = a.getOrNull(i)?.takeIf { it.type == T.NUM }?.text?.toIntOrNull()
+                ?: bad("на месте ${i + 1} нужно число")
+            fun str(i: Int): String = a.getOrNull(i)?.text ?: bad("не хватает значения на месте ${i + 1}")
+            fun name(): String {
+                val t = a.getOrNull(1)?.takeIf { it.type == T.IDENT } ?: bad("вторым нужно имя переменной")
+                val n = t.text.lowercase()
+                if (n in setOf("found", "foundx", "foundy", "foundcolor", "true", "false", "forever")) bad("имя «$n» занято")
+                if (!used.add(n)) bad("переменная «$n» уже используется в этом окне")
+                return n
+            }
+            when (cmd) {
+                "size" -> {
+                    spec.width = num(0)
+                    spec.height = num(1)
+                    if (a.size > 2) spec.size = num(2)
+                    if (spec.size !in 1..5) bad("размер кнопок от 1 до 5")
+                }
+                "form" -> {
+                    spec.form = num(0)
+                    if (spec.form !in 1..5) bad("форма от 1 до 5")
+                    if (spec.form == 5) spec.picture = str(1).removeSuffix(".png")
+                }
+                "columns" -> {
+                    spec.columns = num(0)
+                    if (spec.columns !in 1..10) bad("от 1 до 10 кнопок в ряду")
+                }
+                "button" -> {
+                    var on = 0
+                    var tap = false
+                    for (o in a.drop(2)) when (o.text.lowercase()) {
+                        "on", "1" -> on = 1
+                        "off", "0" -> on = 0
+                        "tap" -> tap = true
+                        "switch" -> tap = false
+                        else -> bad("после имени можно on, off, switch или tap")
+                    }
+                    spec.items.add(WItem("button", str(0), name(), intArrayOf(if (tap) 0 else on), tap = tap, line = c.line))
+                }
+                "slider" -> {
+                    val min = num(2)
+                    val max = num(3)
+                    if (min >= max) bad("минимум должен быть меньше максимума")
+                    val def = if (a.size > 4) num(4).coerceIn(min, max) else min
+                    spec.items.add(WItem("slider", str(0), name(), intArrayOf(min, max, def), line = c.line))
+                }
+                "select" -> {
+                    val options = a.drop(2).map { it.text }
+                    if (options.size < 2) bad("нужно хотя бы два варианта")
+                    spec.items.add(WItem("select", str(0), name(), intArrayOf(1), options, line = c.line))
+                }
+                "text" -> {
+                    // строки помечаем кавычкой, чтобы отличать их от имён
+                    val rest = a.drop(1).map { if (it.type == T.IDENT) it.text.lowercase() else "\"" + it.text }
+                    spec.items.add(WItem("text", str(0), extra = rest, line = c.line))
+                }
+                "logbox" -> spec.items.add(WItem("logbox", nums = intArrayOf(num(0), num(1)), line = c.line))
+                else -> throw ScriptError(c.line, "Внутри window нет команды «${c.text}». Есть: size, form, columns, button, slider, select, text, logbox")
+            }
+        }
+        next()
+        if (isSym(";")) next()
+        for (i in spec.items) {
+            if (i.kind == "logbox" && (i.nums[0] > spec.width || i.nums[0] < 1 || i.nums[1] < 1)) {
+                throw ScriptError(i.line, "logbox: ширина ${i.nums[0]} не помещается в окно шириной ${spec.width}")
+            }
+        }
+        return WindowStmt(w.line, spec)
+    }
+
     private fun parseStmt(): Stmt {
         val t = next()
         if (t.type == T.EOF) throw ScriptError(t.line, "Неожиданный конец скрипта")
@@ -327,6 +432,7 @@ class Parser(private val toks: List<Tok>) {
                 If(t.line, c, th, el)
             }
             "multitap" -> parseMulti(t)
+            "window" -> parseWindow(t)
             "point" -> {
                 expectSym("(")
                 val nt = next()
@@ -497,6 +603,26 @@ class Interpreter(
         exec(prog)
     }
 
+    // ---- связь с окном window() ----
+
+    fun initWindow(spec: WindowSpec) {
+        for (i in spec.items) {
+            if (i.name.isNotEmpty()) vars[i.name] = if (i.kind == "slider") i.nums[2] else i.nums[0]
+        }
+    }
+
+    fun uiGet(name: String): Int = when (val v = vars[name]) {
+        is Int -> v
+        is Boolean -> if (v) 1 else 0
+        else -> 0
+    }
+
+    fun uiSet(name: String, v: Int) = synchronized(points) { store(name, v, 0) }
+
+    fun uiShow(name: String): String = synchronized(points) {
+        points[name]?.let { "${it.x}, ${it.y}" } ?: colors[name] ?: vars[name]?.toString() ?: "?"
+    }
+
     private fun exec(list: List<Stmt>) {
         for (s in list) execOne(s)
     }
@@ -506,6 +632,7 @@ class Interpreter(
         try {
             when (s) {
                 is Call -> call(s)
+                is WindowStmt -> {} // окно открывается при запуске скрипта
                 is Multi -> multi(s)
                 is Combo -> env.combo(job(s, 0L))
                 is PointDef -> {

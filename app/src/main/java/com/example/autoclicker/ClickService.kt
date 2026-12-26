@@ -766,6 +766,16 @@ class ClickService : AccessibilityService(), Env {
 
     // ---- запуск скрипта ----
 
+    @Volatile
+    private var scriptWindow: ScriptWindow? = null
+    private var windowWarned = false
+
+    private fun checkWindow(x: Int, y: Int) {
+        if (windowWarned || scriptWindow?.covers(x, y) != true) return
+        windowWarned = true
+        report("Клик скрипта попал в окно меню: отодвиньте или сверните его")
+    }
+
     fun startScript() {
         if (worker?.isAlive == true) return
         hideError()
@@ -781,6 +791,24 @@ class ClickService : AccessibilityService(), Env {
             fail("Ошибка, строка ${e.line}: ${e.message}")
             return
         }
+        val interp = Interpreter(this@ClickService)
+        var win: ScriptWindow? = null
+        prog.filterIsInstance<WindowStmt>().firstOrNull()?.let {
+            interp.initWindow(it.spec)
+            val w = ScriptWindow(this, it.spec, name, interp) { m -> report(m) }
+            try {
+                w.show()
+                win = w
+            } catch (e: Exception) {
+                w.close()
+                fail("Не удалось открыть окно: ${e.message}")
+                return
+            }
+        }
+        scriptWindow = win
+        windowWarned = false
+        // в скрипте есть что выполнять, кроме самого окна и названий
+        val busy = prog.any { it !is WindowStmt && it !is PointDef && it !is ColorDef }
         val loopAll = Store.loop(this)
         images.clear() // картинки могли заменить
         shotIntervalMs = 350L
@@ -788,11 +816,12 @@ class ClickService : AccessibilityService(), Env {
         val t = Thread {
             try {
                 clearTemp() // остатки, если прошлый запуск оборвался
-                val interp = Interpreter(this@ClickService)
                 report("Старт: $name")
                 do {
                     interp.runOnce(prog)
-                } while (loopAll)
+                } while (loopAll && busy)
+                // с окном скрипт не заканчивается сам, только по «Стоп»
+                while (win != null) Thread.sleep(200)
                 report("Скрипт завершён")
             } catch (e: StopSignal) {
                 report("Остановлено командой stop/break")
@@ -806,6 +835,7 @@ class ClickService : AccessibilityService(), Env {
                 fail("Сбой: ${e.message}")
             } finally {
                 ShizukuMode.release()
+                ui.post { win?.close() }
                 // не трогаем картинки, если уже запущен следующий скрипт
                 if (worker == null || worker === Thread.currentThread()) {
                     Thread.interrupted()
@@ -845,6 +875,7 @@ class ClickService : AccessibilityService(), Env {
         }
         val path = Path()
         path.moveTo(x.toFloat(), y.toFloat())
+        checkWindow(x, y)
         marks.show(x, y, x, y, 0)
         if (ShizukuMode.enabled(this)) shizuku(x, y, x, y, 10) else gesture(path, 50)
     }

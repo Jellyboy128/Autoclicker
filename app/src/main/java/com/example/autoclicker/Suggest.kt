@@ -30,6 +30,15 @@ object SuggestBar {
 
     private val items = listOf(
         Item("click", "click();", 2),
+        Item("window", "window(\"\") {\n  \n}", 9),
+        Item("size", "size();", 2),
+        Item("form", "form();", 2),
+        Item("columns", "columns();", 2),
+        Item("button", "button();", 2),
+        Item("slider", "slider();", 2),
+        Item("select", "select();", 2),
+        Item("text", "text();", 2),
+        Item("logbox", "logbox();", 2),
         Item("sleep", "sleep();", 2),
         Item("combo", "combo() {\n  \n}", 8),
         Item("multitap", "multitap {\n  \n}", 2),
