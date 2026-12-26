@@ -26,6 +26,7 @@ interface Env {
     fun find(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray?
     fun findAll(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Array<IntArray?>
     fun findImage(name: String, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray?
+    fun capture(name: String, x1: Int, y1: Int, x2: Int, y2: Int)
     fun log(msg: String)
     fun setShotRate(perSec: Int)
     fun snap()
@@ -148,10 +149,10 @@ class Parser(private val toks: List<Tok>) {
 
     private var inArgs = 0
 
-    private val knownCommands = setOf("click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "stop", "break")
+    private val knownCommands = setOf("click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break")
     private val knownFuncs = setOf("pixel", "findcolor", "findimage", "random")
     private val allNames = listOf(
-        "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "stop", "break",
+        "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break",
         "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "findImage", "random"
     )
 
@@ -277,7 +278,7 @@ class Parser(private val toks: List<Tok>) {
         val t = next()
         if (t.type == T.EOF) throw ScriptError(t.line, "Неожиданный конец скрипта")
         if (t.type != T.IDENT) throw ScriptError(t.line, strayMsg(t))
-        val banned = setOf("click", "tap", "repeat", "while", "multitap", "combo", "snap", "fps")
+        val banned = setOf("click", "tap", "repeat", "while", "multitap", "combo", "snap", "capture", "fps")
         if (inCombo && t.text.lowercase() in banned) {
             throw ScriptError(t.line, "Внутри combo нельзя использовать «${t.text}»")
         }
@@ -687,6 +688,16 @@ class Interpreter(
                 env.setShotRate(n(0))
             }
             "snap" -> { need(0); env.snap() }
+            "capture" -> {
+                val usage = "capture(\"имя\", левый, правый): имя в кавычках, потом две точки или 4 числа"
+                val name = a.firstOrNull() as? String ?: throw ScriptError(c.line, usage)
+                if (a.size != 5) throw ScriptError(c.line, usage)
+                try {
+                    env.capture(name.removeSuffix(".png"), n(1), n(2), n(3), n(4))
+                } catch (e: ScriptError) {
+                    throw ScriptError(c.line, e.message ?: usage)
+                }
+            }
             "stop" -> throw StopSignal()
             "break" -> throw (if (loopDepth > 0 || pen != null) BreakSignal() else StopSignal())
             else -> throw ScriptError(c.line, "Неизвестная команда: ${c.name}")

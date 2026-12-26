@@ -28,6 +28,7 @@ import android.widget.Toast
 // Папки картинок: Documents/Autoclicker/<имя скрипта>/ и общая _Трофеи
 object ImageStore {
     const val INBOX = "_Трофеи"
+    const val TEMP = "_Временные"
     private const val ROOT = "Autoclicker"
 
     private fun p(c: Context) = c.getSharedPreferences("autoclicker", Context.MODE_PRIVATE)
@@ -89,6 +90,12 @@ object ImageStore {
         val opts = BitmapFactory.Options()
         opts.inPreferredConfig = Bitmap.Config.ARGB_8888
         return c.contentResolver.openInputStream(file)?.use { BitmapFactory.decodeStream(it, null, opts) }
+    }
+
+    fun clearTemp(c: Context) {
+        val r = root(c) ?: return
+        val dir = child(c, r, TEMP) ?: return
+        DocumentsContract.deleteDocument(c.contentResolver, dir)
     }
 
     fun save(c: Context, dir: String, name: String, bmp: Bitmap) {

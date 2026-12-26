@@ -42,6 +42,7 @@ object SuggestBar {
         Item("stop", "stop();", 0),
         Item("findColor", "findColor()", 1),
         Item("findImage", "findImage()", 1),
+        Item("capture", "capture();", 1),
         Item("pixel", "pixel()", 1),
         Item("random", "random()", 1),
         Item("point", "point();", 2),

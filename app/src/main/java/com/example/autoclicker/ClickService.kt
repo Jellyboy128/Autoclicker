@@ -787,6 +787,7 @@ class ClickService : AccessibilityService(), Env {
         multiWarned = false
         val t = Thread {
             try {
+                clearTemp() // остатки, если прошлый запуск оборвался
                 val interp = Interpreter(this@ClickService)
                 report("Старт: $name")
                 do {
@@ -805,6 +806,11 @@ class ClickService : AccessibilityService(), Env {
                 fail("Сбой: ${e.message}")
             } finally {
                 ShizukuMode.release()
+                // не трогаем картинки, если уже запущен следующий скрипт
+                if (worker == null || worker === Thread.currentThread()) {
+                    Thread.interrupted()
+                    clearTemp()
+                }
                 if (worker == null) marks.clear() // остановили кнопкой
                 running = false
                 ui.post { updateToggle() }
@@ -1221,6 +1227,36 @@ class ClickService : AccessibilityService(), Env {
         val cx = (pos % bmp.width + img.width / 2) * sw / bmp.width
         val cy = (pos / bmp.width + img.height / 2) * sh / bmp.height
         return intArrayOf(cx, cy)
+    }
+
+    override fun capture(name: String, x1: Int, y1: Int, x2: Int, y2: Int) {
+        val bmp = frame()
+        val sw = screen().width()
+        val sh = screen().height()
+        val l = maxOf(0, minOf(x1, x2)) * bmp.width / sw
+        val t = maxOf(0, minOf(y1, y2)) * bmp.height / sh
+        val r = minOf(sw - 1, maxOf(x1, x2)) * bmp.width / sw
+        val b = minOf(sh - 1, maxOf(y1, y2)) * bmp.height / sh
+        if (r <= l || b <= t) throw ScriptError(0, "capture: область пустая или вне экрана")
+        val crop = Bitmap.createBitmap(bmp, l, t, r - l + 1, b - t + 1)
+        val first = !images.containsKey(name)
+        images[name] = crop
+        // файл нужен только чтобы посмотреть, что снялось; в цикле пишем один раз на имя
+        if (first && ImageStore.root(this) != null) {
+            try {
+                ImageStore.save(this, ImageStore.TEMP, ImageStore.clean(name), crop)
+            } catch (e: Exception) {
+                Store.addLog(this, "capture: не удалось записать файл: ${e.message}")
+            }
+        }
+    }
+
+    private fun clearTemp() {
+        images.clear()
+        try {
+            ImageStore.clearTemp(this)
+        } catch (e: Exception) {
+        }
     }
 
     @Volatile
