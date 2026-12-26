@@ -43,6 +43,11 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:taskAffinity=""
             android:excludeFromRecents="true" />
+        <activity
+            android:name=".FolderActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:taskAffinity=""
+            android:excludeFromRecents="true" />
         <service
             android:name=".CaptureService"
             android:exported="false"
