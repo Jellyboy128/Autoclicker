@@ -660,7 +660,18 @@ class ClickService : AccessibilityService(), Env {
         hint.textSize = 12f
         hint.setPadding(dp(4), dp(6), dp(4), 0)
 
+        val bSave = MiniIcon(this, MiniIcon.SAVE)
+        bSave.setOnClickListener {
+            val crops = pv.crops()
+            if (crops.isEmpty()) {
+                Toast.makeText(this, "Сначала выделите хотя бы одну область", Toast.LENGTH_SHORT).show()
+            } else {
+                ImageSavePanel(this, wm, frame, crops).show()
+            }
+        }
+
         fun paintMode(m: Int) {
+            bSave.visibility = if (m == 1) View.VISIBLE else View.GONE
             bPoint.setBackgroundColor(if (m == 0) Color.parseColor("#0288D1") else Color.parseColor("#81D4FA"))
             bPoint.setTextColor(if (m == 0) Color.WHITE else dark)
             bArea.setBackgroundColor(if (m == 1) Color.parseColor("#0288D1") else Color.parseColor("#81D4FA"))
@@ -699,8 +710,28 @@ class ClickService : AccessibilityService(), Env {
             p.setMargins(dp(2), 0, dp(2), 0)
             row.addView(b, p)
         }
+        val saveLp = LinearLayout.LayoutParams(dp(36), dp(36))
+        saveLp.setMargins(dp(2), 0, dp(2), 0)
+        row.addView(bSave, saveLp)
         bar.addView(row)
         bar.addView(hint)
+
+        // панель пипетки перетаскивается за фон или подсказку
+        var downX = 0f
+        var downY = 0f
+        bar.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX - v.translationX
+                    downY = e.rawY - v.translationY
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    v.translationX = (e.rawX - downX).coerceIn(-v.left.toFloat(), (frame.width - v.right).toFloat().coerceAtLeast(-v.left.toFloat()))
+                    v.translationY = (e.rawY - downY).coerceIn(-v.top.toFloat(), (frame.height - v.bottom).toFloat().coerceAtLeast(-v.top.toFloat()))
+                }
+            }
+            true
+        }
 
         val barLp = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,

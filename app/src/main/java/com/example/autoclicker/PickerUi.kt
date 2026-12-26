@@ -60,6 +60,12 @@ class PickerView(ctx: Context, private val bmp: Bitmap) : View(ctx) {
         invalidate()
     }
 
+    fun crops(): List<Bitmap> = marks.filter { it.area }.map {
+        val l = minOf(it.x1, it.x2)
+        val t = minOf(it.y1, it.y2)
+        Bitmap.createBitmap(bmp, l, t, maxOf(it.x1, it.x2) - l + 1, maxOf(it.y1, it.y2) - t + 1)
+    }
+
     fun text(): String = marks.joinToString("\n") {
         if (it.area) {
             "point(${it.name}, ${it.x1}, ${it.y1}); point(${it.name2}, ${it.x2}, ${it.y2});"
