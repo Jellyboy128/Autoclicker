@@ -281,7 +281,7 @@ class ScriptWindow(
     }
 
     private fun button(item: WItem, sp: Float): View {
-        val t = label((if (item.tap) "☝ " else "✓ ") + item.label, sp)
+        val t = label(item.label, sp)
         t.setPadding(dp(4), 0, dp(4), 0)
         shrink(t, sp.toInt())
         var shown: Boolean? = null
@@ -314,7 +314,7 @@ class ScriptWindow(
         shrink(t, sp.toInt())
         fun paint() {
             val v = item.extra.getOrNull(values.uiGet(item.name) - 1) ?: "?"
-            val s = "${item.label}: $v ▾"
+            val s = "${item.label}: $v"
             if (t.text.toString() != s) t.text = s
         }
         paint()
