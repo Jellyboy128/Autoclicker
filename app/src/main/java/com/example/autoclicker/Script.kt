@@ -26,7 +26,14 @@ interface Env {
     fun find(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray?
     fun findAll(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Array<IntArray?>
     fun findImage(name: String, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray?
-    fun capture(name: String, x1: Int, y1: Int, x2: Int, y2: Int)
+    fun capture(name: String, x1: Int, y1: Int, x2: Int, y2: Int, keep: Boolean)
+    fun exists(path: String): Boolean
+    fun saveImage(from: String, to: String)
+    fun moveImage(from: String, to: String)
+    fun deleteImage(path: String)
+    fun memPut(name: String, value: String?)
+    fun memGet(name: String): String?
+    fun memClear()
     fun log(msg: String)
     fun setShotRate(perSec: Int)
     fun snap()
@@ -115,6 +122,7 @@ class Multi(line: Int, val body: List<Stmt>) : Stmt(line)
 class Combo(line: Int, val args: List<Expr>, val body: List<Stmt>) : Stmt(line)
 class PointDef(line: Int, val name: String, val x: Expr, val y: Expr) : Stmt(line)
 class ColorDef(line: Int, val name: String, val value: Expr) : Stmt(line)
+class Storage(line: Int, val ops: List<Call>) : Stmt(line)
 class SetStmt(line: Int, val name: String, val value: Expr) : Stmt(line)
 
 class Parser(private val toks: List<Tok>) {
@@ -151,10 +159,11 @@ class Parser(private val toks: List<Tok>) {
     private var inArgs = 0
 
     private val knownCommands = setOf("click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break")
-    private val knownFuncs = setOf("pixel", "findcolor", "findimage", "random")
+    private val storageOps = setOf("save", "load", "move", "delete", "clear")
+    private val knownFuncs = setOf("pixel", "findcolor", "findimage", "random", "exists")
     private val allNames = listOf(
         "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break",
-        "window", "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "findImage", "random"
+        "window", "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "findImage", "random", "storage", "exists"
     )
 
     private fun show(t: Tok): String = if (t.type == T.EOF) "конец скрипта" else "«${t.text}»"
@@ -379,11 +388,32 @@ class Parser(private val toks: List<Tok>) {
         return WindowStmt(w.line, spec)
     }
 
+    private fun parseStorage(): Stmt {
+        if (!isSym("{")) throw ScriptError(peek().line, "После «storage» нужна «{»")
+        val open = next().line
+        val ops = ArrayList<Call>()
+        while (!isSym("}")) {
+            val w = next()
+            if (w.type == T.EOF) throw ScriptError(open, "Не закрыта «{» у storage")
+            val op = w.text.lowercase()
+            if (w.type != T.IDENT || op !in storageOps) {
+                throw ScriptError(w.line, "Внутри storage можно только save, load, move, delete, clear")
+            }
+            expectSym("(")
+            val args = parseArgs()
+            if (isSym(";")) next()
+            ops.add(Call(w.line, op, args))
+        }
+        next()
+        if (isSym(";")) next()
+        return Storage(open, ops)
+    }
+
     private fun parseStmt(): Stmt {
         val t = next()
         if (t.type == T.EOF) throw ScriptError(t.line, "Неожиданный конец скрипта")
         if (t.type != T.IDENT) throw ScriptError(t.line, strayMsg(t))
-        val banned = setOf("click", "tap", "repeat", "while", "multitap", "combo", "snap", "capture", "fps")
+        val banned = setOf("click", "tap", "repeat", "while", "multitap", "combo", "snap", "capture", "fps", "storage")
         if (inCombo && t.text.lowercase() in banned) {
             throw ScriptError(t.line, "Внутри combo нельзя использовать «${t.text}»")
         }
@@ -433,6 +463,7 @@ class Parser(private val toks: List<Tok>) {
             }
             "multitap" -> parseMulti(t)
             "window" -> parseWindow(t)
+            "storage" -> parseStorage()
             "point" -> {
                 expectSym("(")
                 val nt = next()
@@ -479,6 +510,7 @@ class Parser(private val toks: List<Tok>) {
                 if (cmd in knownFuncs) {
                     throw ScriptError(t.line, "«${t.text}» это функция, а не команда: она возвращает значение. Используйте её в условии, в set(...) или в log(...)")
                 }
+                if (cmd in storageOps) throw ScriptError(t.line, "«${t.text}» пишется только внутри storage { }")
                 if (cmd !in knownCommands) throw ScriptError(t.line, unknownName("команда", t.text))
                 if (!isSym("(")) throw ScriptError(t.line, "После «${t.text}» нужна «(»")
                 next()
@@ -632,6 +664,7 @@ class Interpreter(
         try {
             when (s) {
                 is Call -> call(s)
+                is Storage -> for (op in s.ops) storage(op)
                 is WindowStmt -> {} // окно открывается при запуске скрипта
                 is Multi -> multi(s)
                 is Combo -> env.combo(job(s, 0L))
@@ -787,8 +820,67 @@ class Interpreter(
         }
     }
 
+    private fun storage(c: Call) {
+        fun bad(m: String): Nothing = throw ScriptError(c.line, "${c.name}: $m")
+        val files = c.args.filterIsInstance<Str>().map { it.s.removeSuffix(".png") }
+        val names = c.args.filterIsInstance<Var>().map { it.name }
+        if (c.name == "clear") {
+            if (c.args.isNotEmpty()) bad("пишется без аргументов: clear()")
+            env.memClear()
+            return
+        }
+        val isFiles = files.size == c.args.size
+        if (c.args.isEmpty() || (!isFiles && names.size != c.args.size)) {
+            bad("либо имена переменных без кавычек, либо картинки в кавычках")
+        }
+        try {
+            when (c.name) {
+                "save" -> if (isFiles) {
+                    if (files.size > 2) bad("save(\"картинка\") или save(\"картинка\", \"папка/имя\")")
+                    env.saveImage(files[0], files.getOrNull(1) ?: "_capture/${files[0]}")
+                } else {
+                    for (e in c.args) env.memPut((e as Var).name, pack(eval(e)))
+                }
+                "load" -> {
+                    if (isFiles) bad("загружает только переменные, картинки findImage берёт сам")
+                    for (n in names) {
+                        val s = env.memGet(n) ?: continue
+                        assign(n, unpack(s), c.line)
+                    }
+                }
+                "move" -> {
+                    if (!isFiles || files.size != 2) bad("move(\"откуда\", \"куда\")")
+                    env.moveImage(files[0], files[1])
+                }
+                "delete" -> if (isFiles) files.forEach { env.deleteImage(it) }
+                    else names.forEach { env.memPut(it, null) }
+            }
+        } catch (e: ScriptError) {
+            if (e.line == 0) e.line = c.line
+            throw e
+        }
+    }
+
+    private fun pack(v: Any): String = when (v) {
+        is Pt -> "p:${v.x},${v.y}"
+        is String -> "c:$v"
+        is Boolean -> "b:$v"
+        else -> "i:$v"
+    }
+
+    private fun unpack(s: String): Any {
+        val v = s.substring(2)
+        return when (s[0]) {
+            'p' -> Pt(v.substringBefore(',').toInt(), v.substringAfter(',').toInt())
+            'c' -> v
+            'b' -> v == "true"
+            else -> v.toInt()
+        }
+    }
+
     private fun call(c: Call) {
-        val a = c.args.flatMap { flat(eval(it)) }
+        val keep = c.name == "capture" && (c.args.lastOrNull() as? Var)?.name == "save"
+        val a = (if (keep) c.args.dropLast(1) else c.args).flatMap { flat(eval(it)) }
         fun n(i: Int) = toInt(a[i], c.line, c.name)
         fun need(k: Int) {
             if (a.size != k) throw ScriptError(c.line, "${c.name}() ожидает аргументов: $k")
@@ -820,7 +912,7 @@ class Interpreter(
                 val name = a.firstOrNull() as? String ?: throw ScriptError(c.line, usage)
                 if (a.size != 5) throw ScriptError(c.line, usage)
                 try {
-                    env.capture(name.removeSuffix(".png"), n(1), n(2), n(3), n(4))
+                    env.capture(name.removeSuffix(".png"), n(1), n(2), n(3), n(4), keep)
                 } catch (e: ScriptError) {
                     throw ScriptError(c.line, e.message ?: usage)
                 }
@@ -872,6 +964,11 @@ class Interpreter(
             "random" -> randomFn(f)
             "findcolor" -> findColorFn(f)
             "findimage" -> findImageFn(f)
+            "exists" -> {
+                val p = (f.args.singleOrNull() as? Str)?.s
+                    ?: throw ScriptError(f.line, "exists(\"имя\"): одна картинка или \"папка/\" в кавычках")
+                env.exists(p.removeSuffix(".png"))
+            }
             else -> throw ScriptError(f.line, "Неизвестная функция: ${f.name}")
         }
     }

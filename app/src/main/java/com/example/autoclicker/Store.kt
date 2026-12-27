@@ -20,6 +20,7 @@ object Store {
         val set = HashSet(p(c).getStringSet("names", null) ?: emptySet<String>())
         set.remove(name)
         p(c).edit().putStringSet("names", set).remove("s_$name").apply()
+        c.getSharedPreferences("mem_" + ImageStore.clean(name), Context.MODE_PRIVATE).edit().clear().apply()
         if (active(c) == name) setActive(c, "")
     }
 

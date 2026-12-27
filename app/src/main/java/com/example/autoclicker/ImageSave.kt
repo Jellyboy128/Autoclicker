@@ -92,6 +92,93 @@ object ImageStore {
         return c.contentResolver.openInputStream(file)?.use { BitmapFactory.decodeStream(it, null, opts) }
     }
 
+    private fun parts(path: String): List<String> {
+        val p = path.trim('/').split('/').map { clean(it) }
+        require(p.all { it.isNotEmpty() }) { "неверный путь «$path»" }
+        return p
+    }
+
+    private fun children(c: Context, dir: Uri): List<Pair<String, Boolean>> {
+        val list = DocumentsContract.buildChildDocumentsUriUsingTree(dir, DocumentsContract.getDocumentId(dir))
+        val cols = arrayOf(Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+        val out = ArrayList<Pair<String, Boolean>>()
+        c.contentResolver.query(list, cols, null, null, null)?.use {
+            while (it.moveToNext()) out.add(it.getString(0) to (it.getString(1) == Document.MIME_TYPE_DIR))
+        }
+        return out.sortedBy { it.first }
+    }
+
+    private fun walk(c: Context, from: Uri, names: List<String>): Uri? =
+        names.fold(from as Uri?) { d, n -> d?.let { child(c, it, n) } }
+
+    // сначала сама папка, потом подпапки по уровням
+    private fun deep(c: Context, top: Uri, file: String): Uri? {
+        val queue = ArrayDeque(listOf(top))
+        while (queue.isNotEmpty()) {
+            val d = queue.removeFirst()
+            child(c, d, file)?.let { return it }
+            for ((n, isDir) in children(c, d)) if (isDir) child(c, d, n)?.let { queue.add(it) }
+        }
+        return null
+    }
+
+    private fun locate(c: Context, script: String, path: String): Uri? {
+        val r = root(c) ?: return null
+        val p = parts(path)
+        val file = p.last() + ".png"
+        for (top in listOf(clean(script), INBOX)) {
+            val base = child(c, r, top) ?: continue
+            val found = if (p.size == 1) deep(c, base, file) else walk(c, base, p.dropLast(1) + file)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    fun lookup(c: Context, script: String, path: String): Bitmap? {
+        val file = locate(c, script, path) ?: return null
+        val opts = BitmapFactory.Options()
+        opts.inPreferredConfig = Bitmap.Config.ARGB_8888
+        return c.contentResolver.openInputStream(file)?.use { BitmapFactory.decodeStream(it, null, opts) }
+    }
+
+    fun list(c: Context, script: String, path: String): List<String> {
+        val r = root(c) ?: return emptyList()
+        val d = walk(c, r, listOf(clean(script)) + parts(path)) ?: return emptyList()
+        return children(c, d).filter { !it.second && it.first.endsWith(".png", true) }.map { it.first.dropLast(4) }
+    }
+
+    fun put(c: Context, script: String, path: String, bmp: Bitmap) {
+        require(clean(script).isNotEmpty()) { "сначала сохраните скрипт под именем" }
+        val p = parts(path)
+        val dir = p.dropLast(1).fold(folder(c, root(c)!!, clean(script))) { d, n -> folder(c, d, n) }
+        val file = child(c, dir, "${p.last()}.png")
+            ?: DocumentsContract.createDocument(c.contentResolver, dir, "image/png", "${p.last()}.png")!!
+        c.contentResolver.openOutputStream(file, "wt")!!.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    // только внутри папки своего скрипта
+    private fun own(c: Context, script: String, path: String): Uri? {
+        val r = root(c) ?: return null
+        val p = parts(path)
+        val base = child(c, r, clean(script)) ?: return null
+        if (path.endsWith("/")) return walk(c, base, p)
+        val file = p.last() + ".png"
+        return if (p.size == 1) deep(c, base, file) else walk(c, base, p.dropLast(1) + file)
+    }
+
+    fun move(c: Context, script: String, from: String, to: String) {
+        val src = own(c, script, from) ?: throw IllegalArgumentException("нет картинки «$from»")
+        val bmp = c.contentResolver.openInputStream(src)!!.use { BitmapFactory.decodeStream(it) }
+        put(c, script, to, bmp)
+        val dst = walk(c, root(c)!!, listOf(clean(script)) + parts(to).dropLast(1) + "${parts(to).last()}.png")
+        if (dst != src) DocumentsContract.deleteDocument(c.contentResolver, src)
+    }
+
+    fun delete(c: Context, script: String, path: String) {
+        val target = own(c, script, path) ?: return
+        DocumentsContract.deleteDocument(c.contentResolver, target)
+    }
+
     fun clearTemp(c: Context) {
         val r = root(c) ?: return
         val dir = child(c, r, TEMP) ?: return

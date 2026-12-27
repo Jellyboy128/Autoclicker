@@ -811,6 +811,7 @@ class ClickService : AccessibilityService(), Env {
         val busy = prog.any { it !is WindowStmt && it !is PointDef && it !is ColorDef }
         val loopAll = Store.loop(this)
         images.clear() // картинки могли заменить
+        folders.clear()
         shotIntervalMs = 350L
         multiWarned = false
         val t = Thread {
@@ -1229,20 +1230,71 @@ class ClickService : AccessibilityService(), Env {
 
     private val images = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
 
-    // сначала папка скрипта, потом общая _Трофеи
-    private fun image(name: String): Bitmap = images[name] ?: run {
-        val script = Store.active(this)
-        val bmp = try {
-            ImageStore.load(this, script, name) ?: ImageStore.load(this, ImageStore.INBOX, name)
+    // снимки capture живут отдельно от кэша файлов
+    private val shots = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+    private val folders = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    private fun cached(name: String): Bitmap? = shots[name] ?: images[name] ?: try {
+        ImageStore.lookup(this, Store.active(this), name)?.also { images[name] = it }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun image(name: String): Bitmap = cached(name)
+        ?: throw ScriptError(0, "Картинка «$name» не найдена ни в папке скрипта, ни в ${ImageStore.INBOX}")
+
+    // "враг/" -> все картинки папки
+    private fun expand(name: String): List<String> = if (!name.endsWith("/")) listOf(name) else
+        folders.getOrPut(name) { ImageStore.list(this, Store.active(this), name).map { name + it } }
+
+    override fun exists(path: String): Boolean =
+        if (path.endsWith("/")) expand(path).isNotEmpty() else cached(path) != null
+
+    private fun forget(vararg names: String) {
+        for (n in names) shots.remove(n)
+        images.clear()
+        folders.clear()
+    }
+
+    private fun files(action: () -> Unit) {
+        if (ImageStore.root(this) == null) throw ScriptError(0, "storage: папка не выбрана, выберите её через пипетку")
+        try {
+            action()
+        } catch (e: ScriptError) {
+            throw e
         } catch (e: Exception) {
-            null
-        } ?: throw ScriptError(0, "Картинка «$name» не найдена ни в папке скрипта, ни в ${ImageStore.INBOX}")
-        images[name] = bmp
-        bmp
+            throw ScriptError(0, "storage: ${e.message}")
+        }
+    }
+
+    override fun saveImage(from: String, to: String) = files {
+        ImageStore.put(this, Store.active(this), to, image(from))
+        forget()
+    }
+
+    override fun moveImage(from: String, to: String) = files {
+        ImageStore.move(this, Store.active(this), from, to)
+        forget(from, to)
+    }
+
+    override fun deleteImage(path: String) = files {
+        ImageStore.delete(this, Store.active(this), path)
+        if (path.endsWith("/")) shots.keys.removeAll { it.startsWith(path) }
+        forget(path)
+    }
+
+    private fun mem() = getSharedPreferences("mem_" + ImageStore.clean(Store.active(this)), MODE_PRIVATE)
+    override fun memPut(name: String, value: String?) {
+        mem().edit().putString(name, value).apply()
+    }
+    override fun memGet(name: String): String? = mem().getString(name, null)
+    override fun memClear() {
+        mem().edit().clear().apply()
     }
 
     override fun findImage(name: String, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray? {
-        val img = image(name)
+        val all = expand(name)
+        if (all.isEmpty()) throw ScriptError(0, "findImage: в папке «$name» нет картинок")
         val bmp = frame()
         val sw = screen().width()
         val sh = screen().height()
@@ -1250,17 +1302,22 @@ class ClickService : AccessibilityService(), Env {
         val t = maxOf(0, minOf(y1, y2)) * bmp.height / sh
         val r = minOf(sw - 1, maxOf(x1, x2)) * bmp.width / sw
         val b = minOf(sh - 1, maxOf(y1, y2)) * bmp.height / sh
-        if (r - l + 1 < img.width || b - t + 1 < img.height) {
-            throw ScriptError(0, "findImage: область меньше картинки «$name» (${img.width}x${img.height})")
+        var fit = false
+        for (one in all) {
+            val img = image(one)
+            if (r - l + 1 < img.width || b - t + 1 < img.height) continue
+            fit = true
+            val pos = ColorFinder.findImage(bmp, img, l, t, r, b, tol)
+            if (pos < 0) continue
+            val cx = (pos % bmp.width + img.width / 2) * sw / bmp.width
+            val cy = (pos / bmp.width + img.height / 2) * sh / bmp.height
+            return intArrayOf(cx, cy)
         }
-        val pos = ColorFinder.findImage(bmp, img, l, t, r, b, tol)
-        if (pos < 0) return null
-        val cx = (pos % bmp.width + img.width / 2) * sw / bmp.width
-        val cy = (pos / bmp.width + img.height / 2) * sh / bmp.height
-        return intArrayOf(cx, cy)
+        if (!fit) throw ScriptError(0, "findImage: область меньше картинки «$name»")
+        return null
     }
 
-    override fun capture(name: String, x1: Int, y1: Int, x2: Int, y2: Int) {
+    override fun capture(name: String, x1: Int, y1: Int, x2: Int, y2: Int, keep: Boolean) {
         val bmp = frame()
         val sw = screen().width()
         val sh = screen().height()
@@ -1270,10 +1327,15 @@ class ClickService : AccessibilityService(), Env {
         val b = minOf(sh - 1, maxOf(y1, y2)) * bmp.height / sh
         if (r <= l || b <= t) throw ScriptError(0, "capture: область пустая или вне экрана")
         val crop = Bitmap.createBitmap(bmp, l, t, r - l + 1, b - t + 1)
-        val first = !images.containsKey(name)
-        images[name] = crop
+        val first = !shots.containsKey(name)
+        shots[name] = crop
+        if (keep) files {
+            ImageStore.put(this, Store.active(this), "_capture/$name", crop)
+            images.clear()
+            folders.clear()
+        }
         // файл нужен только чтобы посмотреть, что снялось; в цикле пишем один раз на имя
-        if (first && ImageStore.root(this) != null) {
+        if (!keep && first && ImageStore.root(this) != null) {
             try {
                 ImageStore.save(this, ImageStore.TEMP, ImageStore.clean(name), crop)
             } catch (e: Exception) {
@@ -1284,6 +1346,8 @@ class ClickService : AccessibilityService(), Env {
 
     private fun clearTemp() {
         images.clear()
+        shots.clear()
+        folders.clear()
         try {
             ImageStore.clearTemp(this)
         } catch (e: Exception) {
