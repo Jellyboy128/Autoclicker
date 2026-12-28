@@ -126,6 +126,12 @@ object ShizukuMode {
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) error("нет разрешения в Shizuku")
     }
 
+    // Готовим виртуальный тачскрин до первой команды, чтобы она не опаздывала и не терялась
+    fun prepare(c: Context) {
+        if (!active()) return // ошибку покажет первое же касание
+        if (merged(c) != null) Thread.sleep(300)
+    }
+
     fun multi(c: Context, fingers: List<Finger>, total: Long, onStart: (Finger) -> Unit): Boolean {
         checkAccess()
         val s = merged(c) ?: return false
@@ -222,6 +228,8 @@ object ShizukuMode {
         val s = merged(c)
         if (s != null) {
             play(c, s, listOf(Finger(0, x1, y1, x2, y2, maxOf(1L, ms))), ms) {}
+            // после свайпа даём системе начать реакцию, иначе следующий жест попадёт в анимацию
+            if (x1 != x2 || y1 != y2) Thread.sleep(100)
             return
         }
 

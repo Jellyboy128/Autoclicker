@@ -818,6 +818,7 @@ class ClickService : AccessibilityService(), Env {
             try {
                 clearTemp() // остатки, если прошлый запуск оборвался
                 report("Старт: $name")
+                if (busy && ShizukuMode.enabled(this)) ShizukuMode.prepare(this)
                 do {
                     interp.runOnce(prog)
                 } while (loopAll && busy)
