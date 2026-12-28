@@ -204,6 +204,8 @@ repeat(forever) {
             val s = ClickService.instance
             if (s != null) {
                 s.showPanel()
+            } else if (ShizukuMode.active()) {
+                AutoService.ensure(this)
             } else {
                 Toast.makeText(this, "Сначала включите службу", Toast.LENGTH_LONG).show()
             }
@@ -300,6 +302,7 @@ repeat(forever) {
 
     override fun onResume() {
         super.onResume()
+        AutoService.ensure(this)
         if (Theme.cur.id != shownTheme) {
             Theme.draftText = scriptEdit.text.toString()
             Theme.draftName = nameEdit.text.toString()
