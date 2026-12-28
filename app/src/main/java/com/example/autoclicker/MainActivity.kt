@@ -32,6 +32,11 @@ class MainActivity : Activity() {
     private var names: List<String> = emptyList()
     private var loadedName: String? = null
 
+    companion object {
+        // открытый сохранённый скрипт, пока черновик ждёт выпадающий список
+        private var draftLoaded: String? = null
+    }
+
     private val sample = """// Пример: листаем экран вверх и вниз
 repeat(forever) {
   swipe(540, 1700, 540, 700, 300);
@@ -114,7 +119,7 @@ repeat(forever) {
                     if (dt != null && System.currentTimeMillis() - Theme.draftAt < 3000) {
                         nameEdit.setText(Theme.draftName ?: n)
                         scriptEdit.setText(dt)
-                        loadedName = null
+                        loadedName = draftLoaded?.takeIf { it in names }
                     } else {
                         nameEdit.setText(n)
                         scriptEdit.setText(Store.load(this@MainActivity, n))
@@ -214,6 +219,7 @@ repeat(forever) {
                     nameEdit.setText(draftName)
                     scriptEdit.setText(draftText)
                 } else {
+                    draftLoaded = Draft.loaded(this)
                     Theme.draftText = draftText
                     Theme.draftName = draftName
                     Theme.draftAt = System.currentTimeMillis()
@@ -263,8 +269,15 @@ repeat(forever) {
             Toast.makeText(this, "Файл слишком большой", Toast.LENGTH_LONG).show()
             return
         }
-        val text = raw.replace("\r\n", "\n").replace('\r', '\n').removePrefix("\uFEFF")
-        val name = displayName(uri)
+        if (raw.contains('\u0000')) {
+            Toast.makeText(this, "Это не файл скрипта", Toast.LENGTH_LONG).show()
+            return
+        }
+        val (text, inside) = ScriptIO.parse(raw)
+        var name = displayName(uri)
+        // Telegram отдаёт вместо названия номер из своего кэша, например 4_5875224019195668842
+        if (ScriptIO.isCacheName(name)) name = inside ?: ""
+        draftLoaded = null
         Draft.clear(this)
         loadedName = null
         if (fromCreate && Store.names(this).isNotEmpty()) {
@@ -276,7 +289,8 @@ repeat(forever) {
             nameEdit.setText(name)
             scriptEdit.setText(text)
         }
-        Toast.makeText(this, "Открыт файл: $name", Toast.LENGTH_SHORT).show()
+        val msg = if (name.isEmpty()) "Telegram не передал название, впишите его сами" else "Открыт файл: $name"
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
     
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -289,6 +303,7 @@ repeat(forever) {
         if (Theme.cur.id != shownTheme) {
             Theme.draftText = scriptEdit.text.toString()
             Theme.draftName = nameEdit.text.toString()
+            draftLoaded = loadedName
             Theme.draftAt = System.currentTimeMillis()
             recreate()
             return
@@ -315,7 +330,7 @@ repeat(forever) {
             if (dt.isBlank() || dt == sample || dt == Store.load(this, dn)) {
                 Draft.clear(this)
             } else {
-                Draft.save(this, dn, dt)
+                Draft.save(this, dn, dt, loadedName)
             }
         }
         getSharedPreferences("autoclicker", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(logListener)
@@ -375,28 +390,26 @@ repeat(forever) {
     }
 
     private fun delete() {
-        val n = nameEdit.text.toString().trim()
-        if (n.isEmpty()) return
-        val saved = Store.names(this).contains(n)
+        // удаляем только тот скрипт, который реально открыт; поле имени не важно
+        val n = loadedName?.takeIf { Store.names(this).contains(it) }
+        if (n == null && nameEdit.text.isBlank() && scriptEdit.text.isBlank()) return
         android.app.AlertDialog.Builder(this)
-            .setTitle("Удалить скрипт?")
+            .setTitle(if (n != null) "Удалить скрипт?" else "Очистить поля?")
             .setMessage(
-                if (saved) "Скрипт «$n» будет удалён безвозвратно."
-                else "Скрипт «$n» ещё не сохранён. Очистить поле?"
+                if (n != null) "Скрипт «$n» будет удалён безвозвратно."
+                else "Этот скрипт ещё не сохранён. Сохранённые скрипты не пострадают."
             )
             .setNegativeButton("Отмена", null)
-            .setPositiveButton("Удалить") { _, _ -> doDelete() }
+            .setPositiveButton(if (n != null) "Удалить" else "Очистить") { _, _ -> doDelete(n) }
             .show()
     }
 
-    private fun doDelete() {
-        val n = nameEdit.text.toString().trim()
-        if (n.isEmpty()) return
-        Store.delete(this, n)
+    private fun doDelete(n: String?) {
+        if (n != null) Store.delete(this, n)
         Draft.clear(this)
         loadedName = null
         nameEdit.setText("")
         scriptEdit.setText("")
-        refresh(null)
+        if (n != null) refresh(null)
     }
 }
