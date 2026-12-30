@@ -23,6 +23,26 @@ jobs:
           if [ ! -f app/debug.p12 ]; then
             keytool -genkeypair -keystore app/debug.p12 -storetype PKCS12 -alias autoclicker -keyalg RSA -keysize 2048 -validity 36500 -storepass android -keypass android -dname "CN=Autoclicker"
           fi
+      - name: Make app icon from icon.png / icon.jpg
+        run: |
+          pip install --quiet pillow
+          python3 - <<'PY'
+          import os
+          from PIL import Image, ImageOps
+          src = next((f for f in ("icon.png", "icon.jpg", "icon.jpeg") if os.path.exists(f)), None)
+          if src:
+              im = ImageOps.exif_transpose(Image.open(src)).convert("RGBA")
+              im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im).convert("RGB")
+              im = ImageOps.fit(im, (288, 288), Image.LANCZOS)
+              out = Image.new("RGB", (432, 432))
+              def put(box, x, y, w, h):
+                  out.paste(im.crop(box).resize((w, h)), (x, y))
+              for bx, x, w in (((0, 1), 0, 72), ((0, 288), 72, 288), ((287, 288), 360, 72)):
+                  for by, y, h in (((0, 1), 0, 72), ((0, 288), 72, 288), ((287, 288), 360, 72)):
+                      put((bx[0], by[0], bx[1], by[1]), x, y, w, h)
+              out.save("app/src/main/res/drawable/app_icon_v2.png")
+              print("icon made from", src)
+          PY
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
