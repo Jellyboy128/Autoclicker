@@ -144,6 +144,7 @@ class SettingsActivity : Activity() {
         content.orientation = LinearLayout.VERTICAL
         root.addView(content)
 
+        NewYear.settings(this, root)
         setContentView(scroll)
         selectTab(tab)
     }

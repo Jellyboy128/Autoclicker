@@ -229,6 +229,7 @@ repeat(forever) {
                 Toast.makeText(this, "Восстановлен несохранённый скрипт", Toast.LENGTH_SHORT).show()
             }
         }
+        NewYear.main(this, root, header)
         setContentView(SuggestBar.attach(this, scroll, scriptEdit))
         refresh(null)
     }
