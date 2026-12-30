@@ -92,7 +92,7 @@ repeat(forever) {
         header.orientation = LinearLayout.HORIZONTAL
         header.gravity = Gravity.CENTER_VERTICAL
         val title = TextView(this)
-        title.text = "Autoclicker"
+        title.text = "Autoclicker_Btw"
         title.textSize = 22f
         title.setTextColor(dark)
         header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
