@@ -47,6 +47,7 @@ object SuggestBar {
         Item("else", "else {\n  \n}", 2),
         Item("repeat", "repeat() {\n  \n}", 8),
         Item("while", "while () {\n  \n}", 8),
+        Item("time", "time() {\n  \n}", 8),
         Item("break", "break();", 0),
         Item("stop", "stop();", 0),
         Item("findColor", "findColor()", 1),
@@ -70,6 +71,7 @@ object SuggestBar {
         Item("wait", "wait();", 2),
         Item("tap", "tap();", 2),
         Item("forever", "forever", 0),
+        Item("single", "single", 0),
         Item("found", "found", 0),
         Item("foundColor", "foundColor", 0)
     )

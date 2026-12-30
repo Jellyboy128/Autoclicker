@@ -115,7 +115,8 @@ class Func(line: Int, val name: String, val args: List<Expr>) : Expr(line)
 
 sealed class Stmt(val line: Int)
 class Call(line: Int, val name: String, val args: List<Expr>) : Stmt(line)
-class Repeat(line: Int, val count: Expr?, val body: List<Stmt>) : Stmt(line)
+class Repeat(line: Int, val count: Expr?, val body: List<Stmt>, val timeMs: Expr? = null) : Stmt(line)
+class Timed(line: Int, val ms: Expr, val mode: String, val body: List<Stmt>) : Stmt(line)
 class While(line: Int, val cond: Expr, val body: List<Stmt>) : Stmt(line)
 class If(line: Int, val cond: Expr, val then: List<Stmt>, val els: List<Stmt>) : Stmt(line)
 class Multi(line: Int, val body: List<Stmt>) : Stmt(line)
@@ -158,12 +159,12 @@ class Parser(private val toks: List<Tok>) {
 
     private var inArgs = 0
 
-    private val knownCommands = setOf("click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break")
+    private val knownCommands = setOf("click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break", "time")
     private val storageOps = setOf("save", "load", "move", "delete", "clear")
     private val knownFuncs = setOf("pixel", "findcolor", "findimage", "random", "exists")
     private val allNames = listOf(
         "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break",
-        "window", "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "findImage", "random", "storage", "exists"
+        "window", "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "findImage", "random", "storage", "exists", "time"
     )
 
     private fun show(t: Tok): String = if (t.type == T.EOF) "конец скрипта" else "«${t.text}»"
@@ -413,7 +414,7 @@ class Parser(private val toks: List<Tok>) {
         val t = next()
         if (t.type == T.EOF) throw ScriptError(t.line, "Неожиданный конец скрипта")
         if (t.type != T.IDENT) throw ScriptError(t.line, strayMsg(t))
-        val banned = setOf("click", "tap", "repeat", "while", "multitap", "combo", "snap", "capture", "fps", "storage")
+        val banned = setOf("click", "tap", "repeat", "while", "multitap", "combo", "snap", "capture", "fps", "storage", "time")
         if (inCombo && t.text.lowercase() in banned) {
             throw ScriptError(t.line, "Внутри combo нельзя использовать «${t.text}»")
         }
@@ -434,14 +435,39 @@ class Parser(private val toks: List<Tok>) {
             }
             "repeat" -> {
                 expectSym("(")
-                val count: Expr? = if (isWord("forever")) {
+                var timeMs: Expr? = null
+                val count: Expr? = if (isWord("time")) {
+                    val tw = next()
+                    if (inMulti) throw ScriptError(tw.line, "repeat(time(...)) пока нельзя использовать внутри multitap")
+                    expectSym("(")
+                    timeMs = parseExpr()
+                    expectSym(")")
+                    null
+                } else if (isWord("forever")) {
                     next()
                     null
                 } else {
                     parseExpr()
                 }
                 expectSym(")")
-                Repeat(t.line, count, parseBlock())
+                Repeat(t.line, count, parseBlock(), timeMs)
+            }
+            "time" -> {
+                expectSym("(")
+                val ms = parseExpr()
+                var mode = ""
+                if (isSym(",")) {
+                    next()
+                    val m = next()
+                    mode = m.text.lowercase()
+                    if (mode != "single" && mode != "forever") {
+                        throw ScriptError(m.line, "time: после запятой можно только single или forever")
+                    }
+                }
+                expectSym(")")
+                val body = parseBlock()
+                if (isSym(";")) next()
+                Timed(t.line, ms, mode, body)
             }
             "while" -> {
                 expectSym("(")
@@ -624,6 +650,9 @@ class Interpreter(
     private class CR(val ok: Boolean, val pos: IntArray?, val col: String?)
 
     private var loopDepth = 0
+    // когда сработает каждый time; живёт до следующего «Старта»
+    private val timers = HashMap<Timed, Long>()
+    private fun now(): Long = System.nanoTime() / 1_000_000
     private var foundX = -1
     private var foundY = -1
     private var foundColor = ""
@@ -659,6 +688,23 @@ class Interpreter(
         for (s in list) execOne(s)
     }
 
+    private fun timed(s: Timed) {
+        val ms = toInt(eval(s.ms), s.line, "time").toLong()
+        if (s.mode == "forever" && ms <= 0) throw ScriptError(s.line, "time: для forever нужно время больше 0")
+        val t = now()
+        var due = timers.getOrPut(s) { t + ms }
+        if (t < due) return
+        when (s.mode) {
+            "single" -> timers[s] = Long.MAX_VALUE
+            "forever" -> {
+                // пропущенные интервалы не копятся
+                while (due <= t) due += ms
+                timers[s] = due
+            }
+        }
+        exec(s.body)
+    }
+
     private fun execOne(s: Stmt) {
         if (Thread.interrupted()) throw InterruptedException()
         try {
@@ -684,10 +730,12 @@ class Interpreter(
                 is Repeat -> {
                     val cnt = s.count
                     val n: Int? = if (cnt == null) null else toInt(eval(cnt), s.line, "repeat")
+                    val tm = s.timeMs
+                    val end: Long? = if (tm == null) null else now() + toInt(eval(tm), s.line, "time")
                     loopDepth++
                     try {
                         var i = 0
-                        while (n == null || i < n) {
+                        while ((n == null || i < n) && (end == null || now() < end)) {
                             if (Thread.interrupted()) throw InterruptedException()
                             try {
                                 exec(s.body)
@@ -716,6 +764,7 @@ class Interpreter(
                     }
                 }
                 is If -> if (toBool(eval(s.cond), s.line)) exec(s.then) else exec(s.els)
+                is Timed -> timed(s)
             }
         } catch (e: ScriptError) {
             if (e.line == 0) e.line = s.line
