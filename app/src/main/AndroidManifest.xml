@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
         <application
         android:icon="@mipmap/ic_launcher"
-        android:label="Autoclicker"
+        android:label="Autoclicker_Btw"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <meta-data
             android:name="moe.shizuku.client.V3_SUPPORT"
@@ -38,7 +38,7 @@
         <service
             android:name=".ClickService"
             android:exported="true"
-            android:label="Autoclicker"
+            android:label="Autoclicker_Btw"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
