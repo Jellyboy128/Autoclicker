@@ -1361,7 +1361,19 @@ class ClickService : AccessibilityService(), Env {
     }
 
     override fun readNumber(font: String, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Int {
-        val dir = if (font.isEmpty()) "_Шрифты/" else "_Шрифты/$font/"
+        // без имени шрифта читает ML Kit, образцы не нужны
+        if (font.isEmpty()) {
+            val screenBmp = frame()
+            val w = screen().width()
+            val h = screen().height()
+            val l = maxOf(0, minOf(x1, x2)) * screenBmp.width / w
+            val t = maxOf(0, minOf(y1, y2)) * screenBmp.height / h
+            val r = minOf(w - 1, maxOf(x1, x2)) * screenBmp.width / w
+            val b = minOf(h - 1, maxOf(y1, y2)) * screenBmp.height / h
+            if (r <= l || b <= t) throw ScriptError(0, "readNumber: пустая область")
+            return TextOcr.number(Bitmap.createBitmap(screenBmp, l, t, r - l + 1, b - t + 1))
+        }
+        val dir = "_Шрифты/$font/"
         // цифру задаёт первый знак имени: 5, 5_2 и т.п.
         val samples = expand(dir).filter { it.substring(dir.length).firstOrNull() in '0'..'9' }
         if (samples.isEmpty()) throw ScriptError(0, "readNumber: нет образцов цифр в «$dir» в папке скрипта")

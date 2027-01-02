@@ -411,7 +411,7 @@ class ImageSavePanel(
                             failed = number
                             continue
                         }
-                        folder = (listOf("_Шрифты") + font).joinToString("/")
+                        folder = (listOf("_Шрифты") + font.ifEmpty { listOf("основной") }).joinToString("/")
                         for ((k, piece) in pieces.withIndex()) ImageStore.save(ctx, dir, "$folder/${number[k]}", piece)
                         done.add(number)
                     }
