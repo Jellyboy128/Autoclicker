@@ -112,3 +112,39 @@ Java_com_example_autoclicker_ColorFinder_findImage(
     AndroidBitmap_unlockPixels(env, screen);
     return result;
 }
+
+// все подходящие позиции картинки: тройки x, y, число несовпавших точек
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_example_autoclicker_ColorFinder_findEvery(
+        JNIEnv *env, jobject, jobject screen, jobject image,
+        jint left, jint top, jint right, jint bottom, jint tol) {
+    AndroidBitmapInfo si, ii;
+    jint out[3000];
+    int n = 0;
+    void *sd = nullptr, *id = nullptr;
+    if (AndroidBitmap_getInfo(env, screen, &si) == ANDROID_BITMAP_RESULT_SUCCESS &&
+        AndroidBitmap_getInfo(env, image, &ii) == ANDROID_BITMAP_RESULT_SUCCESS &&
+        si.format == ANDROID_BITMAP_FORMAT_RGBA_8888 && ii.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
+        left >= 0 && top >= 0 && right < (int) si.width && bottom < (int) si.height &&
+        AndroidBitmap_lockPixels(env, screen, &sd) == ANDROID_BITMAP_RESULT_SUCCESS) {
+        if (AndroidBitmap_lockPixels(env, image, &id) == ANDROID_BITMAP_RESULT_SUCCESS) {
+            const int w = ii.width, h = ii.height;
+            const int limit = w * h / 10;
+            for (int y = top; y <= bottom - h + 1 && n < 3000; y++) {
+                for (int x = left; x <= right - w + 1 && n < 3000; x++) {
+                    const int m = misses(static_cast<const uint8_t *>(sd), si.stride,
+                                         static_cast<const uint8_t *>(id), ii.stride, w, h, x, y, tol, limit);
+                    if (m > limit) continue;
+                    out[n++] = x;
+                    out[n++] = y;
+                    out[n++] = m;
+                }
+            }
+            AndroidBitmap_unlockPixels(env, image);
+        }
+        AndroidBitmap_unlockPixels(env, screen);
+    }
+    jintArray res = env->NewIntArray(n);
+    if (n > 0) env->SetIntArrayRegion(res, 0, n, out);
+    return res;
+}
