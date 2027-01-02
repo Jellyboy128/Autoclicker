@@ -430,6 +430,17 @@ class SettingsActivity : Activity() {
             override fun onStartTrackingTouch(sb: SeekBar?) {}
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
+
+        content.addView(label("Подсветка редактора", 16f))
+        val hlSwitch = Switch(this)
+        hlSwitch.text = "Подсветка редактора"
+        hlSwitch.setTextColor(dark)
+        hlSwitch.isChecked = HlPrefs.enabled(this)
+        hlSwitch.setOnCheckedChangeListener { _, v -> HlPrefs.setEnabled(this, v) }
+        content.addView(hlSwitch)
+        content.addView(
+            note("Выключите, если большой скрипт тормозит при редактировании: код станет обычным текстом без цветов.")
+        )
     }
 
     // ---- вкладка «Помощь» ----

@@ -31,6 +31,12 @@ object HlPrefs {
     fun set(c: Context, v: Int) {
         p(c).edit().putInt("hl_mode", v).apply()
     }
+
+    fun enabled(c: Context): Boolean = p(c).getBoolean("hl_on", true)
+
+    fun setEnabled(c: Context, v: Boolean) {
+        p(c).edit().putBoolean("hl_on", v).apply()
+    }
 }
 
 object Highlighter {
@@ -396,6 +402,7 @@ class CodeEditor(private val ctx: Context) {
     }
 
     private fun onEdited(e: Editable) {
+        if (!HlPrefs.enabled(ctx)) return
         if (chunking) {
             // идёт раскраска порциями: начинаем заново, чтобы ни одна строка не осталась без цвета
             startFull(e)
@@ -413,6 +420,11 @@ class CodeEditor(private val ctx: Context) {
 
     private fun startFull(e: Editable) {
         ui.removeCallbacks(chunkTask)
+        if (!HlPrefs.enabled(ctx)) {
+            chunking = false
+            Highlighter.clear(e, 0, e.length)
+            return
+        }
         defsNow = Highlighter.defsOf(e.toString(), HlPrefs.get(ctx))
         chunkPos = 0
         chunking = true
