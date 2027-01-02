@@ -209,18 +209,13 @@ repeat(forever) {
         })
 
         root.addView(label("Служба"))
-        val service = android.widget.LinearLayout(this)
-        val access = btn("Открыть специальные\nвозможности") {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-        val record = btn("Запись\nдействий") { openRecorder() }
-        for ((i, b) in listOf(access, record).withIndex()) {
-            val lp = android.widget.LinearLayout.LayoutParams(0, -1, 1f)
-            if (i == 1) lp.marginStart = dp(8)
-            service.addView(b, lp)
-        }
-        root.addView(service)
-        root.addView(btn("Показать панель") {
+        root.addView(row(
+            btn("Открыть специальные\nвозможности") {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            },
+            btn("Запись\nдействий") { openRecorder() }
+        ))
+        root.addView(row(btn("Показать панель") {
             val s = ClickService.instance
             if (s != null) {
                 s.showPanel()
@@ -229,7 +224,7 @@ repeat(forever) {
             } else {
                 Toast.makeText(this, "Сначала включите службу", Toast.LENGTH_LONG).show()
             }
-        })
+        }))
         
         if (savedInstanceState == null) openIncoming(intent, true)
         val draftText = Draft.text(this)
