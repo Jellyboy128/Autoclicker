@@ -388,6 +388,51 @@ class ImageSavePanel(
                 Toast.makeText(ctx, "Не удалось сохранить: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
+        // имя вида 1507 или золото/1507: картинка режется на образцы цифр для readNumber
+        val digits = button("Нарезать цифры") {
+            val dir = dirs[group.checkedRadioButtonId - 1]
+            try {
+                val jobs = names.mapIndexedNotNull { i, e ->
+                    val parts = e.text.toString().trim().split('/').map { ImageStore.clean(it) }
+                    val number = parts.last()
+                    if (number.isEmpty() || number.any { it !in '0'..'9' }) null
+                    else Triple(i, parts.dropLast(1).filter { it.isNotEmpty() && it != "_Шрифты" }, number)
+                }
+                if (jobs.isEmpty()) {
+                    Toast.makeText(ctx, "Напишите в имени число, которое на картинке, например 1507", Toast.LENGTH_LONG).show()
+                } else if (dir == ImageStore.INBOX) {
+                    Toast.makeText(ctx, "Для цифр выберите папку скрипта, а не общую", Toast.LENGTH_LONG).show()
+                } else {
+                    val done = ArrayList<String>()
+                    var failed = ""
+                    var folder = "_Шрифты"
+                    for ((i, font, number) in jobs) {
+                        val pieces = DigitCut.cut(crops[i], number.length)
+                        if (pieces == null) {
+                            failed = number
+                            continue
+                        }
+                        folder = (listOf("_Шрифты") + font).joinToString("/")
+                        for ((k, piece) in pieces.withIndex()) ImageStore.save(ctx, dir, "$folder/${number[k]}", piece)
+                        done.add(number)
+                    }
+                    if (failed.isNotEmpty()) {
+                        Toast.makeText(ctx, "Не смог разделить «$failed» на цифры. Обведите число плотнее, на ровном фоне", Toast.LENGTH_LONG).show()
+                    } else {
+                        val missing = ('0'..'9').filter { !ImageStore.exists(ctx, dir, "$folder/$it") }
+                        val rest = if (missing.isEmpty()) "Все цифры есть" else "Ещё нет: " + missing.joinToString(" ")
+                        Store.addLog(ctx, "Образцы цифр из " + done.joinToString(", ") + ". " + rest)
+                        Toast.makeText(ctx, "Нарезано. $rest", Toast.LENGTH_LONG).show()
+                        close()
+                    }
+                }
+            } catch (e: Exception) {
+                Toast.makeText(ctx, "Не удалось сохранить: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+        val dp0 = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        dp0.leftMargin = dp(8)
+        buttons.addView(digits, dp0)
         val okp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         okp.leftMargin = dp(8)
         buttons.addView(ok, okp)
