@@ -361,10 +361,8 @@ class ImageSavePanel(
         }
 
         var confirmed = ""
-        val buttons = LinearLayout(ctx)
-        buttons.gravity = Gravity.END
-        buttons.addView(button("Отмена") { close() })
-        val ok = button("Сохранить") {
+
+        fun saveImages() {
             val dir = dirs[group.checkedRadioButtonId - 1]
             // «/» в имени означает подпапку: _Шрифты/5
             val list2 = names.map { e ->
@@ -388,8 +386,9 @@ class ImageSavePanel(
                 Toast.makeText(ctx, "Не удалось сохранить: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
+
         // имя вида 1507 или золото/1507: картинка режется на образцы цифр для readNumber
-        val digits = button("Нарезать цифры") {
+        fun cutDigits() {
             val dir = dirs[group.checkedRadioButtonId - 1]
             try {
                 val jobs = names.mapIndexedNotNull { i, e ->
@@ -430,9 +429,22 @@ class ImageSavePanel(
                 Toast.makeText(ctx, "Не удалось сохранить: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
-        val dp0 = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        dp0.leftMargin = dp(8)
-        buttons.addView(digits, dp0)
+        // кружок «резать на цифры»: нажали — включено, ещё раз — выключено
+        var cutting = false
+        val cutMode = RadioButton(ctx)
+        cutMode.text = "Порезать на цифры"
+        cutMode.setTextColor(dark)
+        cutMode.setOnClickListener {
+            cutting = !cutting
+            cutMode.isChecked = cutting
+        }
+        card.addView(cutMode)
+
+        val buttons = LinearLayout(ctx)
+        buttons.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        buttons.addView(button("Отмена") { close() })
+        val ok = IconButton(ctx, IconButton.SAVE)
+        ok.setOnClickListener { if (cutting) cutDigits() else saveImages() }
         val okp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         okp.leftMargin = dp(8)
         buttons.addView(ok, okp)

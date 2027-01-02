@@ -40,12 +40,16 @@ object DigitCut {
                     from = -1
                 }
             }
-            if (runs.size != count) continue
+            // двоеточие, точка, минус и мусор намного ниже цифр: их выбрасываем
+            val tall = runs.map { r -> (0 until h).count { y -> r.any { ink[y * w + it] } } }
+            val max = tall.maxOrNull() ?: continue
+            val digits = runs.filterIndexed { i, _ -> tall[i] * 10 >= max * 6 }
+            if (digits.size != count) continue
             // высота общая для всех цифр
-            val rows = (0 until h).filter { y -> runs.any { r -> r.any { ink[y * w + it] } } }
+            val rows = (0 until h).filter { y -> digits.any { r -> r.any { ink[y * w + it] } } }
             val top = rows.first()
             val height = rows.last() - top + 1
-            return runs.map { Bitmap.createBitmap(src, it.first, top, it.last - it.first + 1, height) }
+            return digits.map { Bitmap.createBitmap(src, it.first, top, it.last - it.first + 1, height) }
         }
         return null
     }

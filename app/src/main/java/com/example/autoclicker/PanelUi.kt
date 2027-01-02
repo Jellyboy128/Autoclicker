@@ -36,6 +36,7 @@ class IconButton(ctx: Context, var kind: Int) : View(ctx) {
         const val PIPETTE = 2
         const val CLOSE = 3
         const val GRIP = 4
+        const val SAVE = 5
     }
 
     var bgColor: Int = Color.parseColor("#81D4FA")
@@ -89,6 +90,20 @@ class IconButton(ctx: Context, var kind: Int) : View(ctx) {
                         c.drawCircle(cx + col * 4f * s, cy + row * 7f * s, 1.8f * s, paint)
                     }
                 }
+            }
+            SAVE -> {
+                // дискета
+                path.reset()
+                path.moveTo(cx - 10f * s, cy - 10f * s)
+                path.lineTo(cx + 5f * s, cy - 10f * s)
+                path.lineTo(cx + 10f * s, cy - 5f * s)
+                path.lineTo(cx + 10f * s, cy + 10f * s)
+                path.lineTo(cx - 10f * s, cy + 10f * s)
+                path.close()
+                c.drawPath(path, paint)
+                paint.color = bgColor
+                c.drawRect(cx - 6f * s, cy - 8f * s, cx + 3f * s, cy - 3f * s, paint)
+                c.drawRect(cx - 6f * s, cy + 1f * s, cx + 6f * s, cy + 8f * s, paint)
             }
             PIPETTE -> {
                 c.save()
