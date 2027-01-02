@@ -154,6 +154,8 @@ static void closeAll() {
         close(phys);
     }
     virt = phys = -1;
+    hit = 0;
+    memset(zones, 0, sizeof(zones));
     running = physDown = false;
     scriptMask = 0;
 }
@@ -228,6 +230,7 @@ static std::string startMerge() {
         std::lock_guard<std::mutex> g(lock);
         if (running) {
             stopping = false;
+            hit = 0;
             return "";
         }
         phys = findScreen();
@@ -311,6 +314,9 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_example_autoclicker_TouchService_nativeRecord(JNIEnv *, jobject, jboolean on) {
     std::lock_guard<std::mutex> g(lock);
     recording = on;
+    // во время записи кнопок Стоп нет: касания не должны «нажать» на их старое место
+    hit = 0;
+    memset(zones, 0, sizeof(zones));
     rec.clear();
     memset(recDown, 0, sizeof(recDown));
     recStart = nowMs();
