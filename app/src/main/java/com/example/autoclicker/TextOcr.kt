@@ -24,21 +24,41 @@ object TextOcr {
         canvas.drawColor(big.getPixel(0, 0))
         canvas.drawBitmap(big, 32f, 32f, null)
 
-        val text = try {
-            Tasks.await(recognizer.process(InputImage.fromBitmap(padded, 0)), 10, TimeUnit.SECONDS).text
+        val result = try {
+            Tasks.await(recognizer.process(InputImage.fromBitmap(padded, 0)), 10, TimeUnit.SECONDS)
         } catch (e: ExecutionException) {
             throw ScriptError(0, "readNumber: ML Kit не сработал (возможно, модель ещё скачивается): ${e.cause?.message}")
         } catch (e: TimeoutException) {
             throw ScriptError(0, "readNumber: ML Kit не ответил за 10 секунд")
         }
-        // похожие на цифры буквы считаем цифрами
-        val digits = text.map {
-            when (it) {
-                'O', 'o' -> '0'
-                'I', 'l', '|' -> '1'
-                else -> it
+        // берём одну строку: ту, где цифры самые крупные. Соседние надписи не приклеиваются
+        val lines = result.textBlocks.flatMap { it.lines }
+        var best = ""
+        var bestHeight = -1
+        for (line in lines) {
+            val digits = line.elements.joinToString("") { digitsOf(it.text) }
+            val height = line.boundingBox?.height() ?: 0
+            if (digits.isNotEmpty() && height > bestHeight) {
+                best = digits
+                bestHeight = height
             }
-        }.filter { it in '0'..'9' }.take(9).joinToString("")
-        return if (digits.isEmpty()) -1 else digits.toInt()
+        }
+        // цифр не нашлось вовсе: возможно, одинокую 1 или 0 приняли за букву
+        if (best.isEmpty()) {
+            val word = result.text.trim()
+            if (word.length == 1 && word[0] in "OoIl|") best = look(word)
+        }
+        return if (best.isEmpty()) -1 else best.take(9).toInt()
+    }
+
+    private const val ALIKE = "OoIl|"
+
+    private fun look(s: String) = s.map { if (it == 'O' || it == 'o') '0' else if (it in ALIKE) '1' else it }.joinToString("")
+
+    // похожие буквы считаются цифрами только внутри слова, где есть настоящая цифра и нет других букв
+    private fun digitsOf(word: String): String {
+        if (word.none { it in '0'..'9' }) return ""
+        val numberLike = word.none { it.isLetter() && it !in ALIKE }
+        return (if (numberLike) look(word) else word).filter { it in '0'..'9' }
     }
 }
