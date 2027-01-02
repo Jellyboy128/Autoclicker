@@ -842,6 +842,8 @@ class ClickService : AccessibilityService(), Env {
                 if (worker == null || worker === Thread.currentThread()) {
                     Thread.interrupted()
                     clearTemp()
+                    // доиграть звук после обычного конца, оборвать по «Стоп»
+                    if (worker == null) Signals.stopSound()
                 }
                 if (worker == null) marks.clear() // остановили кнопкой
                 running = false
@@ -1156,6 +1158,28 @@ class ClickService : AccessibilityService(), Env {
 
     override fun log(msg: String) {
         Store.addLog(this, msg)
+    }
+
+    override fun vibrate(ms: Long) {
+        Signals.vibrate(this, ms)
+    }
+
+    override fun signal(text: String) {
+        if (!Signals.notify(this, text)) log("notify: разрешите уведомления для Autoclicker")
+    }
+
+    override fun beep(name: String?) {
+        if (name == null) {
+            Signals.beep()
+            return
+        }
+        val uri = ImageStore.sound(this, name)
+            ?: throw ScriptError(0, "beep: нет звука «$name» в папке Documents/Autoclicker/_Звуки")
+        try {
+            Signals.play(this, name, uri)
+        } catch (e: Exception) {
+            throw ScriptError(0, "beep: не получилось проиграть «$name»")
+        }
     }
 
     override fun setShotRate(perSec: Int) {

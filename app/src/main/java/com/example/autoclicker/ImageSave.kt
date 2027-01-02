@@ -29,6 +29,7 @@ import android.widget.Toast
 object ImageStore {
     const val INBOX = "_Трофеи"
     const val TEMP = "_Временные"
+    const val SOUNDS = "_Звуки"
     private const val ROOT = "Autoclicker"
 
     private fun p(c: Context) = c.getSharedPreferences("autoclicker", Context.MODE_PRIVATE)
@@ -74,7 +75,18 @@ object ImageStore {
         val own = id.substringAfterLast('/').substringAfterLast(':').equals(ROOT, ignoreCase = true)
         val root = if (own) picked else folder(c, picked, ROOT)
         folder(c, root, INBOX)
+        folder(c, root, SOUNDS)
         p(c).edit().putString("img_root", root.toString()).apply()
+    }
+
+    // звук по имени, с расширением или без него
+    fun sound(c: Context, name: String): Uri? {
+        val r = root(c) ?: return null
+        val d = folder(c, r, SOUNDS) // создаётся, если Autoclicker выбрали раньше
+        val file = children(c, d).firstOrNull { (n, isDir) ->
+            !isDir && (n.equals(name, true) || n.substringBeforeLast('.').equals(name, true))
+        } ?: return null
+        return child(c, d, file.first)
     }
 
     fun exists(c: Context, dir: String, name: String): Boolean {

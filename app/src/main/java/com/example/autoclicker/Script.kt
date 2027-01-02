@@ -35,6 +35,9 @@ interface Env {
     fun memGet(name: String): String?
     fun memClear()
     fun log(msg: String)
+    fun vibrate(ms: Long)
+    fun signal(text: String)
+    fun beep(name: String?)
     fun setShotRate(perSec: Int)
     fun snap()
 }
@@ -159,11 +162,11 @@ class Parser(private val toks: List<Tok>) {
 
     private var inArgs = 0
 
-    private val knownCommands = setOf("click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break", "time")
+    private val knownCommands = setOf("click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break", "time", "vibrate", "notify", "beep")
     private val storageOps = setOf("save", "load", "move", "delete", "clear")
     private val knownFuncs = setOf("pixel", "findcolor", "findimage", "random", "exists")
     private val allNames = listOf(
-        "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break",
+        "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break", "vibrate", "notify", "beep",
         "window", "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "findImage", "random", "storage", "exists", "time"
     )
 
@@ -419,7 +422,7 @@ class Parser(private val toks: List<Tok>) {
             throw ScriptError(t.line, "Внутри combo нельзя использовать «${t.text}»")
         }
         // циклы внутри multitap: что можно писать в их теле (в combo свои правила)
-        val inLoop = setOf("click", "tap", "swipe", "sleep", "wait", "combo", "repeat", "while", "if", "set", "log", "break", "stop")
+        val inLoop = setOf("click", "tap", "swipe", "sleep", "wait", "combo", "repeat", "while", "if", "set", "log", "break", "stop", "vibrate", "notify", "beep")
         if (inMulti && !inCombo && t.text.lowercase() !in inLoop) {
             throw ScriptError(t.line, "В цикле внутри multitap нельзя использовать «${t.text}»")
         }
@@ -948,6 +951,21 @@ class Interpreter(
                 }
             }
             "log" -> env.log(a.joinToString(" "))
+            "vibrate" -> { need(1); env.vibrate(n(0).toLong()) }
+            "notify" -> {
+                if (a.isEmpty()) throw ScriptError(c.line, "notify(\"текст\"): нужен текст")
+                env.signal(a.joinToString(" "))
+            }
+            "beep" -> {
+                val usage = "beep() или beep(\"имя звука\")"
+                if (a.size > 1) throw ScriptError(c.line, usage)
+                val name = a.firstOrNull()?.let { it as? String ?: throw ScriptError(c.line, usage) }
+                try {
+                    env.beep(name)
+                } catch (e: ScriptError) {
+                    throw ScriptError(c.line, e.message ?: usage)
+                }
+            }
             "fps" -> {
                 need(1)
                 if (n(0) < 1 || n(0) > 60) {
