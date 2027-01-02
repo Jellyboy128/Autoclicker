@@ -11,6 +11,9 @@ class TouchService : Binder() {
     private external fun nativeStop()
     private external fun nativeHit(zones: FloatArray): Int
 
+    private external fun nativeRecord(on: Boolean): Long
+    private external fun nativeRead(): IntArray
+
     init {
         System.loadLibrary("touchmerge")
     }
@@ -21,6 +24,8 @@ class TouchService : Binder() {
             FINGER -> nativeFinger(data.readInt(), data.readInt(), data.readFloat(), data.readFloat())
             STOP -> nativeStop()
             HIT -> reply?.writeInt(nativeHit(FloatArray(8) { data.readFloat() }))
+            RECORD -> reply?.writeLong(nativeRecord(data.readInt() == 1))
+            READ -> reply?.writeIntArray(nativeRead())
             DESTROY -> exitProcess(0)
             else -> return super.onTransact(code, data, reply, flags)
         }
@@ -32,6 +37,8 @@ class TouchService : Binder() {
         const val FINGER = 2
         const val STOP = 3
         const val HIT = 4
+        const val RECORD = 5
+        const val READ = 6
         const val DESTROY = 16777115 // так Shizuku просит службу завершиться
     }
 }

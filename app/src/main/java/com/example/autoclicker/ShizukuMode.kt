@@ -43,7 +43,7 @@ object ShizukuMode {
         val args = Shizuku.UserServiceArgs(ComponentName(c.packageName, TouchService::class.java.name))
             .daemon(false)
             .processNameSuffix("touch")
-            .version(3)
+            .version(4)
         Shizuku.bindUserService(args, object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
                 service = binder
@@ -91,6 +91,65 @@ object ShizukuMode {
         } finally {
             data.recycle()
             reply.recycle()
+        }
+    }
+
+    // Начать запись касаний. Возвращает время начала (SystemClock.uptimeMillis)
+    fun recordStart(c: Context): Long {
+        checkAccess()
+        mergeFailed = false
+        val s = merged(c) ?: error("не удалось получить доступ к сенсору")
+        return record(s, true)
+    }
+
+    private fun record(s: IBinder, on: Boolean): Long {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            data.writeInt(if (on) 1 else 0)
+            s.transact(TouchService.RECORD, data, reply, 0)
+            return reply.readLong()
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    // очередная порция событий: по 5 чисел (мс, палец, 0 вниз / 1 движение / 2 вверх, u, v)
+    fun recordRead(): IntArray {
+        val s = service ?: error("служба Shizuku остановилась")
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            s.transact(TouchService.READ, data, reply, 0)
+            return reply.createIntArray() ?: IntArray(0)
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    fun recordStop() {
+        try {
+            service?.let { record(it, false) }
+        } catch (e: Exception) {
+        }
+        release()
+    }
+
+    // доли сенсора -> экранные пиксели (обратное к mapper)
+    fun unmapper(c: Context): (Float, Float) -> Pair<Int, Int> {
+        val display = c.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val size = c.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        val rotation = display.rotation
+        return { u, v ->
+            val (a, b) = when (rotation) {
+                Surface.ROTATION_90 -> Pair(v, 1 - u)
+                Surface.ROTATION_180 -> Pair(1 - u, 1 - v)
+                Surface.ROTATION_270 -> Pair(1 - v, u)
+                else -> Pair(u, v)
+            }
+            Pair(Math.round(a * size.width()), Math.round(b * size.height()))
         }
     }
 

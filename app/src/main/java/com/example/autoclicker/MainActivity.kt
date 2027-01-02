@@ -48,6 +48,18 @@ repeat(forever) {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
+    private fun openRecorder() {
+        fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+        val s = ClickService.instance
+        when {
+            !ShizukuMode.enabled(this) -> toast("Для записи включите Shizuku mode в настройках")
+            !ShizukuMode.active() -> toast("Shizuku не активен. Подключите его в настройках")
+            s == null -> toast("Сначала включите службу")
+            !s.showRecorder() -> toast("Сначала остановите скрипт")
+            else -> toast("Панель записи открыта: перейдите в игру и нажмите ▶")
+        }
+    }
+
     private fun btn(label: String, onClick: () -> Unit): Button {
         val b = Button(this)
         b.text = label
@@ -197,9 +209,17 @@ repeat(forever) {
         })
 
         root.addView(label("Служба"))
-        root.addView(btn("Открыть специальные возможности") {
+        val service = android.widget.LinearLayout(this)
+        val access = btn("Открыть специальные\nвозможности") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        })
+        }
+        val record = btn("Запись\nдействий") { openRecorder() }
+        for ((i, b) in listOf(access, record).withIndex()) {
+            val lp = android.widget.LinearLayout.LayoutParams(0, -1, 1f)
+            if (i == 1) lp.marginStart = dp(8)
+            service.addView(b, lp)
+        }
+        root.addView(service)
         root.addView(btn("Показать панель") {
             val s = ClickService.instance
             if (s != null) {
@@ -304,7 +324,7 @@ repeat(forever) {
     override fun onResume() {
         super.onResume()
         AutoService.ensure(this)
-        if (Theme.cur.id != shownTheme) {
+        if (Theme.cur.id != shownTheme || Store.names(this) != names) {
             Theme.draftText = scriptEdit.text.toString()
             Theme.draftName = nameEdit.text.toString()
             draftLoaded = loadedName

@@ -88,6 +88,7 @@ class ClickService : AccessibilityService(), Env {
         stopScript()
         stopRecording()
         stopPicker()
+        recorder?.close()
         hidePanel()
         instance = null
         return super.onUnbind(intent)
@@ -207,7 +208,20 @@ class ClickService : AccessibilityService(), Env {
         gripBtn?.alpha = a
     }
 
+    private var recorder: RecordPanel? = null
+
+    // false, пока работает скрипт
+    fun showRecorder(): Boolean {
+        if (worker?.isAlive == true) return false
+        closeAll()
+        recorder?.close()
+        recorder = RecordPanel(this).also { it.show() }
+        return true
+    }
+
     fun showPanel() {
+        recorder?.close()
+        recorder = null
         if (panel != null) return
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         windowManager = wm
@@ -1061,11 +1075,15 @@ class ClickService : AccessibilityService(), Env {
             val dot = marks.down(x, y)
             try {
                 send(0, id, x.toFloat(), y.toFloat())
+                var due = SystemClock.uptimeMillis()
                 job.run(object : Pen {
                     override fun move(x2: Int, y2: Int, ms: Long) {
                         val x1 = x
                         val y1 = y
-                        val began = SystemClock.uptimeMillis()
+                        // продолжаем с планового конца прошлого отрезка, чтобы задержки не копились
+                        val now = SystemClock.uptimeMillis()
+                        val began = if (now - due in 0L..60L) due else now
+                        due = began + ms
                         do {
                             Thread.sleep(8)
                             val k = ((SystemClock.uptimeMillis() - began).toFloat() / ms).coerceAtMost(1f)
