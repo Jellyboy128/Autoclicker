@@ -26,6 +26,7 @@ interface Env {
     fun find(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray?
     fun findAll(colors: List<String>, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Array<IntArray?>
     fun findImage(name: String, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): IntArray?
+    fun readNumber(font: String, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Int
     fun capture(name: String, x1: Int, y1: Int, x2: Int, y2: Int, keep: Boolean)
     fun exists(path: String): Boolean
     fun saveImage(from: String, to: String)
@@ -164,10 +165,10 @@ class Parser(private val toks: List<Tok>) {
 
     private val knownCommands = setOf("click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break", "time", "vibrate", "notify", "beep")
     private val storageOps = setOf("save", "load", "move", "delete", "clear")
-    private val knownFuncs = setOf("pixel", "findcolor", "findimage", "random", "exists")
+    private val knownFuncs = setOf("pixel", "findcolor", "findimage", "readnumber", "random", "exists")
     private val allNames = listOf(
         "click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break", "vibrate", "notify", "beep",
-        "window", "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "findImage", "random", "storage", "exists", "time"
+        "window", "multitap", "combo", "if", "else", "repeat", "while", "point", "color", "set", "pixel", "findColor", "findImage", "readNumber", "random", "storage", "exists", "time"
     )
 
     private fun show(t: Tok): String = if (t.type == T.EOF) "конец скрипта" else "«${t.text}»"
@@ -1031,6 +1032,7 @@ class Interpreter(
             "random" -> randomFn(f)
             "findcolor" -> findColorFn(f)
             "findimage" -> findImageFn(f)
+            "readnumber" -> readNumberFn(f)
             "exists" -> {
                 val p = (f.args.singleOrNull() as? Str)?.s
                     ?: throw ScriptError(f.line, "exists(\"имя\"): одна картинка или \"папка/\" в кавычках")
@@ -1140,6 +1142,19 @@ class Interpreter(
         foundX = p[0]
         foundY = p[1]
         return true
+    }
+
+    private fun readNumberFn(f: Func): Int {
+        val usage = "readNumber(левый, правый): две точки или 4 числа, потом можно допуск и имя шрифта в кавычках"
+        val a = f.args.filter { it !is Str }.flatMap { flat(eval(it)) }
+        val names = f.args.filterIsInstance<Str>()
+        if ((a.size != 4 && a.size != 5) || names.size > 1) throw ScriptError(f.line, usage)
+        fun n(i: Int) = toInt(a[i], f.line, "readNumber")
+        return try {
+            env.readNumber(names.firstOrNull()?.s ?: "", n(0), n(1), n(2), n(3), if (a.size == 5) n(4) else 40)
+        } catch (e: ScriptError) {
+            throw ScriptError(f.line, e.message ?: usage)
+        }
     }
 
     private val rnd = java.util.Random()

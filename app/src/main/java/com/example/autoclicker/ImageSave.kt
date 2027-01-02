@@ -92,7 +92,8 @@ object ImageStore {
     fun exists(c: Context, dir: String, name: String): Boolean {
         val r = root(c) ?: return false
         val d = child(c, r, clean(dir)) ?: return false
-        return child(c, d, "$name.png") != null
+        val p = name.split('/')
+        return walk(c, d, p.dropLast(1) + "${p.last()}.png") != null
     }
 
     fun load(c: Context, dir: String, name: String): Bitmap? {
@@ -198,9 +199,10 @@ object ImageStore {
     }
 
     fun save(c: Context, dir: String, name: String, bmp: Bitmap) {
-        val d = folder(c, root(c)!!, clean(dir))
-        val file = child(c, d, "$name.png")
-            ?: DocumentsContract.createDocument(c.contentResolver, d, "image/png", "$name.png")!!
+        val p = name.split('/')
+        val d = p.dropLast(1).fold(folder(c, root(c)!!, clean(dir))) { at, n -> folder(c, at, n) }
+        val file = child(c, d, "${p.last()}.png")
+            ?: DocumentsContract.createDocument(c.contentResolver, d, "image/png", "${p.last()}.png")!!
         c.contentResolver.openOutputStream(file, "wt")!!.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }
@@ -364,7 +366,10 @@ class ImageSavePanel(
         buttons.addView(button("Отмена") { close() })
         val ok = button("Сохранить") {
             val dir = dirs[group.checkedRadioButtonId - 1]
-            val list2 = names.map { ImageStore.clean(it.text.toString()) }
+            // «/» в имени означает подпапку: _Шрифты/5
+            val list2 = names.map { e ->
+                e.text.toString().split('/').map { ImageStore.clean(it) }.filter { it.isNotEmpty() }.joinToString("/")
+            }
             val key = dir + list2.joinToString("/")
             try {
                 if (list2.any { it.isEmpty() } || list2.map { it.lowercase() }.toSet().size != list2.size) {

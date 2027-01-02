@@ -1360,6 +1360,40 @@ class ClickService : AccessibilityService(), Env {
         return null
     }
 
+    override fun readNumber(font: String, x1: Int, y1: Int, x2: Int, y2: Int, tol: Int): Int {
+        val dir = if (font.isEmpty()) "_Шрифты/" else "_Шрифты/$font/"
+        // цифру задаёт первый знак имени: 5, 5_2 и т.п.
+        val samples = expand(dir).filter { it.substring(dir.length).firstOrNull() in '0'..'9' }
+        if (samples.isEmpty()) throw ScriptError(0, "readNumber: нет образцов цифр в «$dir» в папке скрипта")
+        val bmp = frame()
+        val sw = screen().width()
+        val sh = screen().height()
+        val l = maxOf(0, minOf(x1, x2)) * bmp.width / sw
+        val t = maxOf(0, minOf(y1, y2)) * bmp.height / sh
+        val r = minOf(sw - 1, maxOf(x1, x2)) * bmp.width / sw
+        val b = minOf(sh - 1, maxOf(y1, y2)) * bmp.height / sh
+        class Hit(val x: Int, val w: Int, val digit: Char, val bad: Float)
+        val hits = ArrayList<Hit>()
+        for (one in samples) {
+            val img = image(one)
+            val found = ColorFinder.findEvery(bmp, img, l, t, r, b, tol)
+            for (i in found.indices step 3) {
+                hits.add(Hit(found[i], img.width, one[dir.length], found[i + 2].toFloat() / (img.width * img.height)))
+            }
+        }
+        // сначала самые точные совпадения; те, что заметно налезают на них, отбрасываются
+        val taken = ArrayList<Hit>()
+        for (hit in hits.sortedWith(compareBy<Hit> { it.bad }.thenByDescending { it.w })) {
+            val free = taken.none {
+                minOf(it.x + it.w, hit.x + hit.w) - maxOf(it.x, hit.x) > minOf(it.w, hit.w) * 2 / 5
+            }
+            if (free) taken.add(hit)
+        }
+        if (taken.isEmpty()) return -1
+        val text = taken.sortedBy { it.x }.take(9).joinToString("") { it.digit.toString() }
+        return text.toInt()
+    }
+
     override fun capture(name: String, x1: Int, y1: Int, x2: Int, y2: Int, keep: Boolean) {
         val bmp = frame()
         val sw = screen().width()
