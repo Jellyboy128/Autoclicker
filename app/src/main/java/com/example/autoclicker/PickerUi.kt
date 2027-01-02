@@ -125,7 +125,26 @@ class PickerView(ctx: Context, private val bmp: Bitmap) : View(ctx) {
             dot(c, cx1 * sx, cy1 * sy, "#00E5FF")
             if (touching) rectOutline(c, cx1 * sx, cy1 * sy, tx * sx, ty * sy)
         }
-        if (touching) drawLoupe(c, sx, sy)
+        if (touching) {
+            // прицел на весь экран: по нему удобно ровнять края скруглённых объектов
+            val px = (tx + 0.5f) * sx
+            val py = (ty + 0.5f) * sy
+            crosshair(c, px, py, 0f, 0f, width.toFloat(), height.toFloat(), 6 * d)
+            drawLoupe(c, sx, sy)
+        }
+    }
+
+    // четыре луча от точки до границ, с просветом в середине, чтобы не закрывать сам пиксель
+    private fun crosshair(c: Canvas, x: Float, y: Float, l: Float, t: Float, r: Float, b: Float, gap: Float) {
+        linePaint.style = Paint.Style.STROKE
+        for ((w, color) in listOf(2.5f * d to Color.parseColor("#80000000"), 1f * d to Color.WHITE)) {
+            linePaint.strokeWidth = w
+            linePaint.color = color
+            c.drawLine(l, y, x - gap, y, linePaint)
+            c.drawLine(x + gap, y, r, y, linePaint)
+            c.drawLine(x, t, x, y - gap, linePaint)
+            c.drawLine(x, y + gap, x, b, linePaint)
+        }
     }
 
     private fun dot(c: Canvas, x: Float, y: Float, color: String) {
@@ -203,6 +222,8 @@ class PickerView(ctx: Context, private val bmp: Bitmap) : View(ctx) {
                 c.drawRect(l, t, l + cs + 0.5f, t + cs + 0.5f, cellPaint)
             }
         }
+        // тот же прицел внутри лупы
+        crosshair(c, lx, ly, lx - r, ly - r, lx + r, ly + r, cs / 2)
         c.restore()
 
         val cl = lx - r + half * cs
