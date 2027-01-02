@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cerrno>
+#include <ctime>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -27,6 +28,40 @@ static float zones[8] = {}; // кнопки Стоп и ✕: l, t, r, b в до�
 static int hit = 0;
 static int posX[64] = {}, posY[64] = {};
 static std::vector<bool> active; // какие слоты заняты настоящими пальцами
+
+// запись действий
+static bool recording = false;
+static long long recStart = 0;
+static std::vector<int> rec; // по 5 чисел: мс, слот, действие, u, v (в миллионных)
+static bool recDown[64] = {};
+static int recX[64] = {}, recY[64] = {};
+
+static long long nowMs() {
+    timespec t{};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+static void record(unsigned long long fresh) {
+    if (!recording) return;
+    int now = (int) (nowMs() - recStart);
+    for (int s = 0; s < 64; s++) {
+        bool down = s < (int) active.size() && active[s];
+        int kind;
+        if (fresh & (1ULL << s)) kind = 0;
+        else if (recDown[s] && !down) kind = 2;
+        else if (recDown[s] && (posX[s] != recX[s] || posY[s] != recY[s])) kind = 1;
+        else continue;
+        recDown[s] = kind != 2 && down;
+        recX[s] = posX[s];
+        recY[s] = posY[s];
+        int u = (int) ((long long) (posX[s] - ax.minimum) * 1000000 / (ax.maximum - ax.minimum));
+        int v = (int) ((long long) (posY[s] - ay.minimum) * 1000000 / (ay.maximum - ay.minimum));
+        rec.insert(rec.end(), {now, s, kind, u, v});
+        // очень быстрое касание: нажали и отпустили в одном кадре
+        if (kind == 0 && !down) rec.insert(rec.end(), {now + 10, s, 2, u, v});
+    }
+}
 
 static bool bit(const unsigned char *a, int n) { return a[n / 8] & (1 << (n % 8)); }
 
@@ -180,6 +215,7 @@ static void forward() {
                 if (u >= r[0] && v >= r[1] && u < r[2] && v < r[3]) hit = z + 1;
             }
         }
+        record(fresh);
         frame.clear();
         finishFrame();
     }
@@ -268,4 +304,27 @@ Java_com_example_autoclicker_TouchService_nativeHit(JNIEnv *env, jobject, jfloat
     int h = hit;
     hit = 0;
     return h;
+}
+
+// включает или выключает запись; возвращает время начала
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_example_autoclicker_TouchService_nativeRecord(JNIEnv *, jobject, jboolean on) {
+    std::lock_guard<std::mutex> g(lock);
+    recording = on;
+    rec.clear();
+    memset(recDown, 0, sizeof(recDown));
+    recStart = nowMs();
+    return recStart;
+}
+
+// отдаёт накопленное порциями, чтобы длинная запись не упиралась в размер передачи
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_example_autoclicker_TouchService_nativeRead(JNIEnv *env, jobject) {
+    std::lock_guard<std::mutex> g(lock);
+    int n = (int) rec.size();
+    if (n > 50000) n = 50000;
+    jintArray out = env->NewIntArray(n);
+    if (n > 0) env->SetIntArrayRegion(out, 0, n, rec.data());
+    rec.erase(rec.begin(), rec.begin() + n);
+    return out;
 }
