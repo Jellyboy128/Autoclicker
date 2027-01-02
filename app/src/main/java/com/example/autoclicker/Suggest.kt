@@ -60,6 +60,7 @@ object SuggestBar {
         Item("delete", "delete();", 2),
         Item("clear", "clear();", 0),
         Item("capture", "capture();", 1),
+        Item("func", "func ", 0),
         Item("pixel", "pixel()", 1),
         Item("readNumber", "readNumber()", 1),
         Item("random", "random()", 1),

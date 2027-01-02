@@ -129,6 +129,8 @@ class PointDef(line: Int, val name: String, val x: Expr, val y: Expr) : Stmt(lin
 class ColorDef(line: Int, val name: String, val value: Expr) : Stmt(line)
 class Storage(line: Int, val ops: List<Call>) : Stmt(line)
 class SetStmt(line: Int, val name: String, val value: Expr) : Stmt(line)
+class FuncDef(line: Int, val name: String, val body: List<Stmt>) : Stmt(line)
+class Invoke(line: Int, val name: String) : Stmt(line)
 
 class Parser(private val toks: List<Tok>) {
     private var p = 0
@@ -136,6 +138,12 @@ class Parser(private val toks: List<Tok>) {
     private var header = true
     private var inCombo = false
     private var inMulti = false
+
+    // имена своих функций собираются заранее: вызывать можно и до описания
+    private val userFuncs: Set<String> = toks.indices.filter {
+        it + 1 < toks.size && toks[it].type == T.IDENT && toks[it].text.lowercase() == "func" && toks[it + 1].type == T.IDENT
+    }.map { toks[it + 1].text.lowercase() }.toSet()
+    private val defined = HashSet<String>()
 
     private fun peek(): Tok = toks[p]
     private fun next(): Tok {
@@ -164,6 +172,7 @@ class Parser(private val toks: List<Tok>) {
     private var inArgs = 0
 
     private val knownCommands = setOf("click", "tap", "sleep", "wait", "swipe", "log", "fps", "snap", "capture", "stop", "break", "time", "vibrate", "notify", "beep")
+    private val reserved_words = setOf("found", "foundx", "foundy", "foundcolor", "true", "false", "forever")
     private val storageOps = setOf("save", "load", "move", "delete", "clear")
     private val knownFuncs = setOf("pixel", "findcolor", "findimage", "readnumber", "random", "exists")
     private val allNames = listOf(
@@ -228,7 +237,7 @@ class Parser(private val toks: List<Tok>) {
         val out = ArrayList<Stmt>()
         while (peek().type != T.EOF) {
             val s = parseStmt()
-            if (!(s is WindowStmt || s is PointDef || s is ColorDef || (s is Call && s.name == "fps"))) header = false
+            if (!(s is WindowStmt || s is FuncDef || s is PointDef || s is ColorDef || (s is Call && s.name == "fps"))) header = false
             out.add(s)
         }
         return out
@@ -428,6 +437,22 @@ class Parser(private val toks: List<Tok>) {
             throw ScriptError(t.line, "В цикле внутри multitap нельзя использовать «${t.text}»")
         }
         return when (t.text.lowercase()) {
+            "func" -> {
+                if (depth > 0 || inMulti || inCombo) throw ScriptError(t.line, "func пишется только снаружи всех блоков { }")
+                val nt = next()
+                if (nt.type != T.IDENT) throw ScriptError(t.line, "func: нужно имя, например func farm { }")
+                val name = nt.text.lowercase()
+                val taken = allNames.any { it.lowercase() == name } || name in storageOps || name == "func" || name in reserved_words
+                if (taken) throw ScriptError(nt.line, "func: имя «${nt.text}» занято, придумайте другое")
+                if (!defined.add(name)) throw ScriptError(nt.line, "Функция «${nt.text}» уже есть")
+                if (isSym("(")) {
+                    next()
+                    expectSym(")")
+                }
+                val body = parseBlock()
+                if (isSym(";")) next()
+                FuncDef(t.line, name, body)
+            }
             "combo" -> {
                 expectSym("(")
                 val args = parseArgs()
@@ -541,6 +566,14 @@ class Parser(private val toks: List<Tok>) {
                     throw ScriptError(t.line, "«${t.text}» это функция, а не команда: она возвращает значение. Используйте её в условии, в set(...) или в log(...)")
                 }
                 if (cmd in storageOps) throw ScriptError(t.line, "«${t.text}» пишется только внутри storage { }")
+                if (cmd in userFuncs) {
+                    if (inCombo || inMulti) throw ScriptError(t.line, "Свою функцию нельзя вызывать внутри combo и multitap")
+                    if (!isSym("(")) throw ScriptError(t.line, "После «${t.text}» нужны «()»")
+                    next()
+                    expectSym(")")
+                    if (isSym(";")) next()
+                    return Invoke(t.line, cmd)
+                }
                 if (cmd !in knownCommands) throw ScriptError(t.line, unknownName("команда", t.text))
                 if (!isSym("(")) throw ScriptError(t.line, "После «${t.text}» нужна «(»")
                 next()
@@ -662,8 +695,28 @@ class Interpreter(
     private var foundColor = ""
     private val reserved = setOf("found", "foundx", "foundy", "foundcolor", "true", "false", "forever")
 
+    private val funcs = HashMap<String, List<Stmt>>()
+    private var callDepth = 0
+
+    private fun invoke(s: Invoke) {
+        val body = funcs[s.name] ?: return
+        if (callDepth >= 50) throw ScriptError(s.line, "Функция «${s.name}» вызывает саму себя без конца")
+        val saved = loopDepth
+        loopDepth = 1 // break внутри функции выходит только из неё
+        callDepth++
+        try {
+            exec(body)
+        } catch (b: BreakSignal) {
+        } finally {
+            callDepth--
+            loopDepth = saved
+        }
+    }
+
     fun runOnce(prog: List<Stmt>) {
         loopDepth = 0
+        callDepth = 0
+        for (s in prog) if (s is FuncDef) funcs[s.name] = s.body
         for (s in prog) if (s is PointDef || s is ColorDef) execOne(s)
         exec(prog)
     }
@@ -716,6 +769,8 @@ class Interpreter(
                 is Call -> call(s)
                 is Storage -> for (op in s.ops) storage(op)
                 is WindowStmt -> {} // окно открывается при запуске скрипта
+                is FuncDef -> {} // выполняется только по вызову
+                is Invoke -> invoke(s)
                 is Multi -> multi(s)
                 is Combo -> env.combo(job(s, 0L))
                 is PointDef -> {
